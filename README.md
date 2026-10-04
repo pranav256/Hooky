@@ -1,0 +1,528 @@
+# reelclip
+
+A lean toolkit for turning long videos into high-quality vertical clips:
+
+| Workflow | Command | Result |
+| --- | --- | --- |
+| Podcast highlights | `./make.sh podcast.mp4 --clips auto` | AI chooses the worthwhile standalone moments; the count follows the content. |
+| Condensed story parts | `./parts.sh story.mp4` | AI retains a coherent story and exports chronological, roughly 60-second parts. |
+
+Both workflows use Gemini, timestamped source captions, karaoke subtitles,
+and 1080x1920 H.264 output. Podcast highlights feed the Instagram posting
+queue. The [parts subproject](reelclip/parts/README.md) exports numbered files
+with the full source picture over a blurred background.
+
+## Workflow
+
+```text
+channels.txt / links.txt / local video
+      ↓
+channel scanner ranks videos by views (upload date is ignored)
+      ↓
+source captions are read in bounded semantic chunks
+      ↓
+Gemini selects complete spoken moments and visually reviews framing
+       ↓
+source captions provide timing when available; Whisper covers the fallback
+      ↓
+FFmpeg center-crops or selectively fits clips into 1080x1920
+      ↓
+clips enter the Instagram queue
+      ↓
+post.sh uploads them at a paced interval
+```
+
+The pipeline does not include YouTube uploads, TikTok uploads, multi-account
+routing, jump cuts, progress bars, hooks, or auto-watcher modes. Channel
+discovery is limited to finding unseen high-performing source videos by view
+count. Framing is deliberately selective: normal close-ups use the fast center
+crop, while Gemini can request a full-frame fit with blurred padding when a
+center crop would cut off a presentation, screen, or group.
+
+## Quality
+
+The default `QUALITY=highest` profile produces:
+
+- 1080x1920 vertical output
+- H.264 High Profile, level 4.1, `yuv420p`
+- 30 fps
+- CRF 15 with the medium x264 preset
+- AAC audio at 256 kbps
+
+Source downloads use up to 1440p for long videos and 2160p for shorter videos
+before the vertical crop. A quality-aware cache refuses to reuse an older
+lower-resolution master when a sharper source is requested.
+
+The medium preset is intentional: at the same CRF, `slow` mostly saves a
+small amount of file size while costing much more CPU time. Instagram will
+transcode the upload anyway.
+
+Instagram performs its own final server-side transcode. The private API can
+upload the prepared high-quality file, but it cannot reliably toggle
+Instagram's mobile **Upload at highest quality** account setting. Enable that
+setting in the Instagram app as well.
+
+For a weaker computer:
+
+```dotenv
+QUALITY=high
+X264_PRESET=veryfast
+SOURCE_MAX_HEIGHT=1080
+FFMPEG_THREADS=2
+WHISPER_MODEL=tiny
+WHISPER_COMPUTE=int8
+WHISPER_THREADS=2
+SUBTITLE_SOURCE=auto
+MAKE_COVERS=false
+MAKE_MAX_SOURCES=1
+QUEUE_MAX_PENDING=4
+AUTO_MAX_CLIPS=40
+```
+
+`QUALITY=high` uses CRF 17 and 192k audio; `X264_PRESET=veryfast` is the
+important encoding-speed override. The source-height setting reduces download
+and decoding work while output remains 1080x1920. Smaller sources look softer
+after a vertical crop. Decoder, filter, encoder, and Whisper pools are bounded;
+each fragment/clip renders sequentially. Set `AUDIO_NORMALIZATION=false` to
+skip loudness normalization if consistent volume is less important.
+
+Keep `AUTO_MAX_CLIPS` generous: it limits discovery, while `QUEUE_MAX_PENDING`
+limits how much is rendered and queued at a time. A small posting queue can
+still support ten good clips from a source over several make/post runs.
+
+## Requirements
+
+- Python 3.10+
+- FFmpeg and FFprobe on `PATH`
+- Gemini API key
+- Instagram username and password for posting
+- yt-dlp when discovering channels or processing video URLs in either workflow
+
+Install FFmpeg on Debian/Ubuntu:
+
+```bash
+sudo apt install ffmpeg python3 python3-venv
+```
+
+On Windows:
+
+```powershell
+winget install ffmpeg
+```
+
+## Setup
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
+Set these values in `.env`:
+
+```dotenv
+GEMINI_API_KEY=your_gemini_key
+IG_USERNAME=your_instagram_username
+IG_PASSWORD=your_instagram_password
+```
+
+The first Instagram login caches `.ig_session`. If Instagram requests a
+verification code, set `IG_2FA_CODE` or enter it interactively.
+
+Never commit `.env` or `.ig_session`.
+
+## Make clips
+
+### Content-based automatic count
+
+`--clips auto` is the default. Gemini reads the caption chunks, proposes
+complete standalone moments, and selects worthwhile, varied ideas without
+filling a fixed quota. One source may yield 3 clips and another 10. The default
+ceiling is 40, with up to 10 candidates proposed per transcript chunk.
+
+```bash
+./make.sh podcast.mp4 --clips auto
+./make.sh podcast.mp4 --clips auto --min 20 --max 75
+./make.sh podcast.mp4 --clips 5
+./make.sh podcast.mp4 --clips auto --auto-mode duration
+```
+
+Automatic highlights respect `--min` and `--max` (defaults: 15 and 60 seconds),
+as well as per-link overrides. `--auto-mode duration` uses the earlier estimate
+of roughly one clip per ten minutes, controlled by
+`AUTO_CLIP_DENSITY_MINUTES`. `AUTO_CLIP_MODE` sets the default strategy.
+
+Source captions provide the best spoken evidence. Without captions, the
+podcast workflow retains its visual/audio fallback and selected-window Whisper
+for subtitle timing; sparse frames cannot reliably judge spoken stories.
+
+### Queue-limited rendering and resume
+
+Selection is independent of queue capacity. The source manifest records the
+full `planned_clips` list, completed clips, `remaining`, and `complete` status.
+Make renders a batch that fits `QUEUE_MAX_PENDING`. After posting frees slots,
+rerun the same command to continue using cached selection and completed renders:
+
+```bash
+./make.sh podcast.mp4
+./post.sh
+./make.sh podcast.mp4
+```
+
+In link mode, an unfinished source stays active in `links.txt`. It becomes
+`# DONE`, and source cleanup becomes eligible, after every selected clip has
+been rendered and handed to the queue. Stable clip IDs acknowledge completed
+work even when posting cleanup has removed an earlier MP4. `--no-upload`
+exports all selected highlights in one sequential run without the queue bound.
+
+### Inputs and options
+
+Local video:
+
+```bash
+./make.sh /path/to/video.mp4
+```
+
+Multiple local files or a folder:
+
+```bash
+./make.sh /path/to/videos --clips auto
+```
+
+Channel mode uses `channels.txt`:
+
+```bash
+./make.sh
+```
+
+With no arguments, `make.sh` first scans every configured channel, ranks its
+videos by view count regardless of upload date, appends unseen winners to
+`links.txt`, and then processes those links. It does not choose only recent
+uploads. The scan stores selected video IDs in `output/channel_history.json`
+so the same winner is not added repeatedly; later scans advance to the next
+unseen high-performing videos. Compact channel listings are cached for 24
+hours by default, and `CHANNEL_BACKLOG_MAX=20` prevents a scan from filling the
+machine with unprocessed sources.
+
+Run discovery without processing:
+
+```bash
+.venv/bin/python -m reelclip --source
+```
+
+Configure channels in this format:
+
+```text
+https://www.youtube.com/@veritasium | limit=5
+@lexfridman | limit=3 | min_views=100000
+```
+
+`limit` controls the number of unseen winners per channel. `min_views` sets an
+optional floor. `scan=0` (the default) examines the full available channel
+video list, so older high-performing videos are eligible. Set `scan=N` only if
+a channel is extremely large and you deliberately want to cap metadata work.
+The ranking is still view-dominant, with light like/comment, topic-potential,
+and title-diversity signals. `CHANNEL_BACKLOG_MAX=20` prevents discovery from
+adding more than 20 active, unprocessed links; existing links are not deleted
+when you lower that setting. Copy `channels.example.txt` for the format.
+
+Direct link mode remains available:
+
+```bash
+.venv/bin/python -m reelclip --links --no-post
+```
+
+Each link is marked `# DONE` after successful processing. Copy
+`links.example.txt` for per-link settings such as `clips=5`, `min=10`, and
+`max=45`.
+
+Useful options:
+
+```bash
+./make.sh video.mp4 --no-subs
+./make.sh video.mp4 --no-captions
+./make.sh video.mp4 --sub-style clean
+./make.sh video.mp4 --dry-run
+./make.sh video.mp4 --subtitle-source source
+./make.sh video.mp4 --no-covers --profile
+```
+
+`--dry-run` writes `selection.json` under the source output directory so the
+chosen windows and their evidence can be reviewed before rendering.
+
+`SUBTITLE_SOURCE=auto` (the default) uses timestamped YouTube or local VTT/SRT
+captions for the burned-in subtitle timing. It distributes phrase-cue timing
+across individual words for karaoke highlighting. Set
+`--subtitle-source whisper` when source captions are unavailable or their
+timing needs to be regenerated locally. `--subtitle-source source` requires a
+usable caption track.
+
+## Cut a condensed story into parts
+
+Use the separate parts workflow for challenge, adventure, documentary, and
+MrBeast-style story videos:
+
+```bash
+./parts.sh /path/to/story.mp4
+./parts.sh 'https://www.youtube.com/watch?v=VIDEO_ID'
+./parts.sh story.mp4 --part-seconds 60 --labels
+./parts.sh story.mp4 --dry-run
+```
+
+The equivalent Python command is:
+
+```bash
+.venv/bin/python -m reelclip.parts story.mp4
+```
+
+On Windows, use `parts.bat story.mp4`. An installed package also provides
+the `reelclip-parts` command.
+
+### How the story edit works
+
+1. Read source captions and sparsely sampled frames to identify story beats.
+2. Retain setup, rules/stakes, essential developments, causal context, and
+   the payoff; remove sponsors, filler, and repeated explanations.
+3. Arrange the retained original footage and audio in source order.
+4. Divide that edited timeline near 60 seconds, preferring nearby sentence
+   endings and edit joins. Part count follows the retained story length.
+5. Render numbered 1080x1920, 30 fps H.264 files with the full picture over a
+   blurred background. A part can contain several source ranges.
+
+Parts have a 90-second hard ceiling and may be shorter or longer than the
+target to accommodate natural boundaries or the final remainder. Subtitle
+timings are remapped onto the edited timeline so omitted speech disappears
+and the retained words remain aligned.
+
+YouTube captions or a local `.vtt`/`.srt` sidecar are preferred. Use
+`--caption-file captions.srt` to supply a specific track. When captions are
+missing, the parts workflow transcribes the source in sequential, cached
+five-minute Whisper windows to obtain spoken evidence. That adds processing
+time even with `--no-subs`, because the story planner still needs evidence.
+
+### Output and recovery
+
+```text
+output/parts/<source-id>/
+  story_plan.json
+  manifest.json
+  part_001.mp4
+  part_001.ass
+  part_002.mp4
+  ...
+```
+
+`story_plan.json` records retained source ranges and the part-to-source mapping.
+`--dry-run` generates this plan before rendering. `manifest.json` records
+completed exports. Rerun the same command after an interruption to reuse story
+selection, completed fragments, and completed parts. Temporary fragments are
+removed after their final part has been assembled and validated.
+
+The parts workflow exports files independently of the posting queue and
+preserves its input video. `--out DIR` selects an export directory.
+
+Useful options:
+
+```bash
+./parts.sh story.mp4 --labels                  # visible Part N / Total label
+./parts.sh story.mp4 --background plain        # lighter than blurred padding
+./parts.sh story.mp4 --subtitle-source whisper # regenerate retained word timing
+./parts.sh story.mp4 --sub-style clean
+./parts.sh story.mp4 --no-subs --profile
+```
+
+The blurred background is processed at a smaller resolution before scaling
+to the final canvas. Fragments render one at a time and are joined with stream
+copy, avoiding a second full video encode or a large full-story intermediate.
+For architecture and detailed usage, see [reelclip/parts/README.md](reelclip/parts/README.md).
+
+## Post to Instagram
+
+Post the queue immediately:
+
+```bash
+./post.sh
+```
+
+Post only when the configured window and cooldown allow:
+
+```bash
+./post.sh --due
+```
+
+The queue stores a JSON-safe Instagram media code after every successful
+upload, so a successful post cannot be mistaken for a failed upload because of
+Media-object serialization. Posting state now lives in `.reelclip-state/`,
+separate from disposable rendered/downloaded media. Before each upload it
+writes a durable safety hold. If the request outcome is unknown, posting stops
+instead of automatically risking a duplicate.
+
+After checking Instagram, resolve a hold explicitly:
+
+```bash
+.venv/bin/python -m reelclip --confirm-posted /path/to/reel.mp4 MEDIA_CODE
+# or, only after confirming no Reel exists:
+.venv/bin/python -m reelclip --retry-after-review /path/to/reel.mp4
+```
+
+Inspect the queue:
+
+```bash
+.venv/bin/python -m reelclip --queue-status
+```
+
+Reset the cooldown:
+
+```bash
+.venv/bin/python -m reelclip --reset-gap
+```
+
+Remove a clip from the queue:
+
+```bash
+.venv/bin/python -m reelclip --ignore /absolute/path/to/reel.mp4
+```
+
+Clean up clips that were already recorded as posted:
+
+```bash
+.venv/bin/python -m reelclip --cleanup-posted
+```
+
+## Configuration
+
+Useful optional settings in `.env`:
+
+```dotenv
+QUALITY=highest
+# SOURCE_MAX_HEIGHT=2160
+# SOURCE_LONG_THRESHOLD_MINUTES=10
+# SOURCE_MAX_HEIGHT_LONG=1440
+# SOURCE_MAX_HEIGHT_SHORT=2160
+# WHISPER_MODEL=tiny
+# WHISPER_COMPUTE=int8
+# WHISPER_THREADS=2
+# X264_PRESET=veryfast
+# SUB_FONT=Arial
+# POST_HOURS=17-0
+# QUEUE_MIN_GAP_MINUTES=60
+# QUEUE_MAX_GAP_MINUTES=120
+# QUEUE_MAX_ATTEMPTS=3
+# CHANNEL_BACKLOG_MAX=20
+# CHANNEL_CACHE_HOURS=24
+# CHANNEL_SCAN_MAX=0
+# MAKE_MAX_SOURCES=2
+# QUEUE_MAX_PENDING=12
+# SUBTITLE_SOURCE=auto
+# MAKE_COVERS=false
+# AUDIO_NORMALIZATION=true
+# FFMPEG_THREADS=2
+# GEMINI_MIN_INTERVAL_SECONDS=20
+# GEMINI_SELECTION_CHUNK_CHARS=18000
+# AUTO_CLIP_MODE=content
+# AUTO_MAX_CLIPS=40
+# AUTO_CANDIDATES_PER_CHUNK=10
+# AUTO_CLIP_DENSITY_MINUTES=10
+# PARTS_TARGET_SECONDS=60
+# PARTS_BACKGROUND=blur
+```
+
+Unquoted inline comments separated by whitespace are supported, for example
+`SUBTITLE_SOURCE=auto # prefer source captions`. Quoted values preserve literal
+`#` characters. Already-exported shell environment variables take precedence
+over `.env` values.
+
+## Disposable media cleanup
+
+The lean defaults remove the processed source after a successful render and
+remove a clip's MP4, ASS, caption sidecar, and cover after Instagram confirms
+the upload. Queue state, posted history, manifests, and checkpoints remain.
+
+```dotenv
+DELETE_SOURCE_AFTER_CLIP=true
+DELETE_POSTED_CLIPS=true
+```
+
+Podcast source cleanup happens only after the full selected plan and its
+manifest are complete, including all queue-limited batches. Parts exports retain
+the input source and clean up their generated assembly fragments.
+Posted-clip cleanup happens only after a valid Instagram media code has been
+durably recorded. An uncertain upload is held for review and is never cleaned
+up automatically. Set either value to `false` to retain that media.
+
+For YouTube links that trigger bot protection, authentication is required.
+The error is not a Python or FFmpeg failure: YouTube rejected an anonymous
+request. First log into YouTube in a browser and solve any CAPTCHA, then close
+that browser before yt-dlp reads its cookie database.
+
+Use one of these methods in `.env`:
+
+```dotenv
+# Browser cookies (choose your actual browser):
+YTDLP_COOKIES_FROM_BROWSER=firefox
+# YTDLP_COOKIES_FROM_BROWSER=brave
+# YTDLP_COOKIES_FROM_BROWSER=chrome:Profile 1
+
+# Or a Netscape/Mozilla cookies.txt export instead:
+# YTDLP_COOKIES_FILE=/absolute/path/to/cookies.txt
+```
+
+Do not set both methods. Verify authentication without downloading a video:
+
+```bash
+.venv/bin/python -m reelclip --check-youtube \
+  'https://www.youtube.com/watch?v=h5NvTTOlOtI'
+```
+
+If browser-cookie extraction still fails, refresh the YouTube session and
+export a fresh Netscape cookies file. Keep cookies outside the repository;
+`.gitignore` excludes common cookie filenames. yt-dlp's current FAQ warns that
+cookies should come from the same browser/IP session that passed any CAPTCHA.
+
+## Tests
+
+Fast offline checks:
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+The optional synthetic FFmpeg tests verify single-window clips and multi-range
+story-part assembly, including subtitles, labels, audio, and render resume:
+
+```bash
+.venv/bin/python -m pytest -q --run-integration
+```
+
+A real Instagram upload requires credentials and network access and is not run
+by the test suite.
+
+## Project layout
+
+- `reelclip/cli.py` - lean command-line workflow and Instagram posting
+- `reelclip/pipeline.py` - selection, selected transcription, rendering, queueing
+- `reelclip/core/highlights.py` - Gemini highlight selection
+- `reelclip/core/subtitles.py` - Whisper timing and ASS subtitles
+- `reelclip/core/cutter.py` - center crop, render, and covers
+- `reelclip/core/downloader.py` - optional links.txt downloads and source captions
+- `reelclip/core/source_text.py` - WebVTT/SRT parsing and caption download cache
+- `reelclip/core/transcripts.py` - bounded, cached full-source Whisper evidence
+- `reelclip/parts/` - condensed-story planning, timeline mapping, and parts export
+- `reelclip/core/cleanup.py` - successful-source and confirmed-post media cleanup
+- `reelclip/core/profiling.py` - opt-in stage timing metrics
+- `reelclip/core/queue.py` - durable Instagram-only queue and review holds
+- `reelclip/platforms/instagram.py` - login and Reel upload
+- `make.sh` / `post.sh` - make-only and post-only entry points
+- `parts.sh` / `parts.bat` - separate story-parts export entry points
+
+## Recovery copy
+
+Before the selective framing/resume work, a sanitized code backup was created
+at:
+
+```text
+/pranav/Projects/clipping_pre_smartcrop_backup_sanitized_20261002_192017.tar.gz
+```
+
+It excludes `.env`, `.ig_session`, `.venv`, and generated output. Keep those
+local files backed up separately if you need to preserve credentials or media.
