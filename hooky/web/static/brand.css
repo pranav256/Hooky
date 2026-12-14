@@ -1,58 +1,56 @@
-/* Ember palette from Eidova's Dark Orange system. Shared with local Studio. */
+/* Generated from brand.json by scripts/brand-assets.cjs. */
 :root {
-  color-scheme: dark;
-  --ember-background: oklch(0.2267 0 0);
-  --ember-foreground: oklch(0.9696 0 0);
-  --ember-card: oklch(0.2156 0 0);
-  --ember-card-foreground: oklch(0.9696 0 0);
-  --ember-popover: oklch(0.2156 0 0);
-  --ember-popover-foreground: oklch(0.9696 0 0);
-  --ember-primary: oklch(0.6469 0.2036 35.49);
-  --ember-primary-foreground: oklch(0.17 0 0);
-  --ember-secondary: oklch(0.2697 0 0);
-  --ember-secondary-foreground: oklch(0.8054 0 0);
-  --ember-muted: oklch(0.2591 0 0);
-  --ember-muted-foreground: oklch(0.68 0 0);
-  --ember-accent: oklch(0.2905 0 0);
-  --ember-accent-foreground: oklch(0.9696 0 0);
-  --ember-destructive: oklch(0.6469 0.2287 22.64);
-  --ember-destructive-foreground: oklch(1 0 0);
-  --ember-border: oklch(0.34 0 0);
-  --ember-input: oklch(0.2484 0 0);
-  --ember-ring: oklch(0.6469 0.2036 35.49);
-  --ember-radius: 0.5rem;
-  --ember-shadow-xs: 0 0.0625rem 0.125rem 0 rgba(0, 0, 0, 0.5), 0 0 0 0.0625rem rgba(255, 255, 255, 0.04);
-  --ember-shadow-sm: 0 0.0625rem 0.1875rem 0 rgba(0, 0, 0, 0.5), 0 0.0625rem 0.125rem -0.0625rem rgba(0, 0, 0, 0.4), 0 0 0 0.0625rem rgba(255, 255, 255, 0.04);
-  --ember-shadow-primary: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.5), 0 0.25rem 0.75rem color-mix(in oklab, var(--ember-primary) 18%, transparent);
-  --hooky-bg: var(--ember-background);
-  --hooky-deep: var(--ember-background);
-  --hooky-panel: var(--ember-card);
-  --hooky-raised: var(--ember-secondary);
-  --hooky-text: var(--ember-foreground);
-  --hooky-secondary: var(--ember-secondary-foreground);
-  --hooky-muted: var(--ember-muted-foreground);
-  --hooky-accent: var(--ember-primary);
-  --hooky-violet: var(--ember-secondary-foreground);
-  --hooky-line: var(--ember-border);
-  --hooky-radius: var(--ember-radius);
-  --hooky-sans:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --hooky-display: var(--hooky-sans);
+  color-scheme: light;
+  --hooky-bg: #eff1e5;
+  --hooky-panel: #fffef3;
+  --hooky-raised: #dfe3d3;
+  --hooky-text: #222699;
+  --hooky-muted: #454a7d;
+  --hooky-line: #6a70ac;
+  --hooky-accent: #232bc8;
+  --hooky-on-accent: #fffef1;
+  --hooky-success: #23532f;
+  --hooky-danger: #a52227;
+  --hooky-deep: var(--hooky-bg);
+  --hooky-secondary: var(--hooky-muted);
+  --hooky-violet: var(--hooky-muted);
+  --hooky-radius: .125rem;
+  --hooky-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --hooky-display: "Arial Black", "Arial", sans-serif;
   --hooky-mono: ui-monospace, Consolas, monospace;
-  --hooky-success: #9adeac;
-  --bg-deep: var(--hooky-deep);
-  --bg-page: var(--hooky-bg);
-  --card: var(--hooky-panel);
-  --raised: var(--hooky-raised);
-  --raised-hover: var(--ember-accent);
-  --hairline: var(--hooky-line);
-  --hairline-hover: oklch(1 0 0 / 0.25);
-  --text-primary: var(--hooky-text);
-  --text-secondary: var(--hooky-secondary);
-  --text-muted: var(--hooky-muted);
-  --accent: var(--hooky-accent);
-  --accent-dim: color-mix(in srgb, var(--hooky-accent) 8%, transparent);
-  --danger: #ff8080;
-  --font-sans: var(--hooky-sans);
-  --font-mono: var(--hooky-mono);
+  --hooky-shadow: 3px 4px 0 color-mix(in srgb, var(--hooky-text) 20%, transparent);
+  --bg-deep: var(--hooky-deep); --bg-page: var(--hooky-bg);
+  --card: var(--hooky-panel); --raised: var(--hooky-raised); --raised-hover: var(--hooky-raised);
+  --hairline: var(--hooky-line); --hairline-hover: var(--hooky-text);
+  --text-primary: var(--hooky-text); --text-secondary: var(--hooky-muted); --text-muted: var(--hooky-muted);
+  --accent: var(--hooky-accent); --accent-dim: color-mix(in srgb, var(--hooky-accent) 8%, transparent);
+  --danger: var(--hooky-danger); --font-sans: var(--hooky-sans); --font-mono: var(--hooky-mono);
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark;
+  --hooky-bg: #232bc8;
+  --hooky-panel: #171d94;
+  --hooky-raised: #121667;
+  --hooky-text: #fffef1;
+  --hooky-muted: #d1d6ff;
+  --hooky-line: #9298ff;
+  --hooky-accent: #dfff26;
+  --hooky-on-accent: #171d0c;
+  --hooky-success: #c4f6a5;
+  --hooky-danger: #ffd0d0;
+  }
+}
+:root[data-theme="dark"] { color-scheme: dark;
+  --hooky-bg: #232bc8;
+  --hooky-panel: #171d94;
+  --hooky-raised: #121667;
+  --hooky-text: #fffef1;
+  --hooky-muted: #d1d6ff;
+  --hooky-line: #9298ff;
+  --hooky-accent: #dfff26;
+  --hooky-on-accent: #171d0c;
+  --hooky-success: #c4f6a5;
+  --hooky-danger: #ffd0d0;
+}
+.appearance-control { display: inline-flex; align-items: center; gap: .5rem; font: .75rem var(--hooky-mono); color: var(--hooky-muted); }
+.appearance-control select { min-height: 44px; max-width: 7rem; padding: .5rem; border: 1px solid var(--hooky-line); border-radius: var(--hooky-radius); background: var(--hooky-panel); color: var(--hooky-text); cursor: pointer; }

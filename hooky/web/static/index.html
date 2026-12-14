@@ -6,7 +6,9 @@
     <title>Hooky Studio — The good parts.</title>
 
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
     <link rel="stylesheet" href="/static/brand.css" />
+    <script src="/static/appearance.js"></script>
     <link rel="stylesheet" href="/static/studio-tailwind.css" />
     <link rel="stylesheet" href="/static/studio.css" />
     <script defer src="/static/lucide.min.js"></script>
@@ -23,10 +25,7 @@
     <!-- ==================== TOP NAVIGATION BAR ==================== -->
     <header class="studio-header">
       <a class="studio-brand" href="/" aria-label="Hooky Studio home"
-        ><svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <path d="M5 5h7v9h8V5h7v22h-7v-9h-8v9H5V5Z" fill="currentColor" />
-          <path d="m14 3 4 0-2 26h-4L14 3Z" fill="var(--hooky-bg)" /></svg
-        ><span>hooky<span class="brand-dot">.</span></span
+        ><span class="studio-logo" aria-hidden="true"></span
         ><span class="studio-brand-label">studio</span></a
       >
       <div class="studio-breadcrumb">
@@ -38,9 +37,11 @@
         ><span id="gpu-text">Checking engine…</span
         ><span class="local-badge">LOCAL</span>
       </div>
+      <label class="appearance-control">Appearance
+        <select data-appearance aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      </label>
     </header>
     <aside class="studio-sidebar" aria-label="Workspace navigation">
-      <span class="sidebar-label">YOUR WORKSPACE</span>
       <nav aria-label="Studio views">
         <button
           onclick="switchTab('studio')"
@@ -48,12 +49,10 @@
           class="tab-btn"
           aria-current="page"
         >
-          <i data-lucide="film"></i><span>Clip studio</span
-          ><span class="sidebar-shortcut">01</span>
+          <i data-lucide="film"></i><span>Clip studio</span>
         </button>
         <button onclick="switchTab('radar')" id="tab-radar" class="tab-btn">
-          <i data-lucide="radio"></i><span>Channel radar</span
-          ><span class="sidebar-shortcut">02</span>
+          <i data-lucide="radio"></i><span>Channel radar</span>
         </button>
         <button onclick="switchTab('gallery')" id="tab-gallery" class="tab-btn">
           <i data-lucide="folder"></i><span>Your clips</span
@@ -71,24 +70,16 @@
         </button>
       </nav>
       <div class="sidebar-bottom">
-        <div class="sidebar-manifesto">
-          Your footage.<br />Your machine.<br /><span>Your rules.</span>
-        </div>
         <a
           href="https://hoooky.vercel.app/docs"
           target="_blank"
           rel="noreferrer"
-          ><i data-lucide="book-open"></i>Documentation<i
-            data-lucide="arrow-up-right"
-          ></i></a
+          ><i data-lucide="book-open"></i>Documentation</a
         ><a
           href="https://github.com/pranav256/Hooky"
           target="_blank"
           rel="noreferrer"
-          ><i data-lucide="code-2"></i>Source code<i
-            data-lucide="arrow-up-right"
-          ></i></a
-        ><span class="sidebar-version">HOOKY · MIT LICENSE</span>
+          ><i data-lucide="code-2"></i>Source code</a>
       </div>
     </aside>
 
@@ -104,8 +95,8 @@
       <section id="view-studio" class="space-y-6" aria-label="Clip studio">
         <div class="workspace-heading">
           <div>
-            <h1>Clip studio<span>.</span></h1>
-            <p>Start with a video. Find a moment. Make it yours.</p>
+            <h1>THIS IS<br /><span>THE BIT.</span></h1>
+            <p>One video. A roll of good moments. Make the cut yours.</p>
           </div>
           <span class="workspace-format"
             ><i data-lucide="scan-line"></i>9:16 / VERTICAL VIDEO</span
@@ -185,7 +176,7 @@
 
             <!-- Primary Actions -->
             <div
-              class="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap"
+              class="studio-actions flex items-center gap-2 flex-wrap"
             >
               <button
                 id="analyze-btn"
@@ -422,10 +413,9 @@
         </details>
         <!-- ==================== SPLIT WORKBENCH ==================== -->
         <div
-          class="studio-workbench grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+          class="studio-workbench grid items-start"
         >
-          <!-- LEFT COLUMN: Hook Candidates List (5 Cols) -->
-          <div class="lg:col-span-5 space-y-4">
+          <div class="club-moment-wall space-y-4">
             <div class="flex items-center justify-between">
               <h3
                 class="font-medium text-sm text-white flex items-center gap-2"
@@ -451,8 +441,7 @@
             </div>
           </div>
 
-          <!-- RIGHT COLUMN: Dual-Mode Interactive Visual Studio (7 Cols) -->
-          <div class="lg:col-span-7 space-y-4">
+          <div class="club-video-wall space-y-4">
             <div class="brutal-card p-5 space-y-4">
               <!-- Preview Controls Header -->
               <div
@@ -542,10 +531,11 @@
                 <!-- 9:16 Vertical Cut Wireframe Indicator -->
                 <div
                   id="crop-box"
-                  class="absolute inset-y-0 w-[42%] border border-[var(--hooky-accent)]/70 pointer-events-none z-10 flex flex-col justify-end p-4"
-                >
+                  class="absolute inset-y-0 w-[42%] border border-[var(--hooky-accent)]/70 pointer-events-none z-10"
+                ></div>
+                <div class="canvas-captions">
                   <div
-                    class="bg-black/75 backdrop-blur-sm p-2 border border-white/10 rounded text-center mb-8"
+                    class="border border-white/10 rounded text-center"
                   >
                     <span
                       id="canvas-subtitle-preview"

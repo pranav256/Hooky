@@ -79,7 +79,6 @@ let activeSubtitleMode = "auto";
 let autoDetectedFraming = "fit";
 let autoDetectedStyle = "gold";
 let currentPreviewMode = "player";
-let cropX = 0.5, cropY = 0.5;
 let cachedChannels = [];
 let savedChannels = "[]";
 let channelsLoaded = false;
@@ -87,6 +86,7 @@ let channelsSaving = false;
 let cachedEnvConfig = { raw: "", values: {} };
 let isPlaying = false;
 let wordIdx = 0;
+let clipCues = [], previewWords = [], previewWord;
 let captionTimer = null;
 let envFormBaseline = {};
 let envDraftOperations = [],
@@ -182,7 +182,8 @@ function persistStudio() {
       "hooky_studio_v1",
       JSON.stringify({
         source: sourceSafe,
-        cropX, cropY,
+        cropX: Number(document.getElementById("crop-x").value) / 100,
+        cropY: Number(document.getElementById("crop-y").value) / 100,
         topic: document.getElementById("clip-topic").value,
         project: currentProject,
         projectName: document.getElementById("project-name").value,
@@ -208,8 +209,8 @@ function restoreStudio() {
     if (!saved) return;
     document.getElementById("source-url").value =
       typeof saved.source === "string" ? saved.source : "";
-    cropX = Number.isFinite(saved.cropX) ? Math.max(0, Math.min(1, saved.cropX)) : 0.5;
-    cropY = Number.isFinite(saved.cropY) ? Math.max(0, Math.min(1, saved.cropY)) : 0.5;
+    if (Number.isFinite(saved.cropX)) document.getElementById("crop-x").value = saved.cropX * 100;
+    if (Number.isFinite(saved.cropY)) document.getElementById("crop-y").value = saved.cropY * 100;
     document.getElementById("clip-topic").value = typeof saved.topic === "string" ? saved.topic.slice(0, 500) : "";
     if (saved.project && /^[0-9a-f]{32}$/.test(saved.project.id) && Number.isInteger(saved.project.revision))
       currentProject = { id: saved.project.id, revision: saved.project.revision, name: String(saved.project.name || "").slice(0, 100) };
@@ -298,10 +299,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("clip-topic").addEventListener("input", persistStudio);
   document.getElementById("local-video-file").addEventListener("change", uploadLocalVideo);
-  document.getElementById("crop-x").addEventListener("input", (event) => { cropX = Number(event.target.value) / 100; const hook = CURRENT_HOOKS.find((item) => String(item.id) === String(selectedHookId)); if (hook) hook.crop_x = cropX; applyVisualFramingState(); persistStudio(); });
-  document.getElementById("crop-y").addEventListener("input", (event) => { cropY = Number(event.target.value) / 100; const hook = CURRENT_HOOKS.find((item) => String(item.id) === String(selectedHookId)); if (hook) hook.crop_y = cropY; applyVisualFramingState(); persistStudio(); });
-  document.getElementById("crop-x").value = cropX * 100;
-  document.getElementById("crop-y").value = cropY * 100;
+  for (const axis of ["x", "y"]) {
+    document.getElementById(`crop-${axis}`).addEventListener("input", (event) => {
+      const hook = selectedHook();
+      if (hook) hook[`crop_${axis}`] = Number(event.target.value) / 100;
+      applyVisualFramingState();
+      persistStudio();
+    });
+  }
   document.getElementById("clip-topic").addEventListener("keydown", (event) => {
     if (event.key === "Enter") triggerAnalyze();
   });
@@ -346,6 +351,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function switchTab(tabId) {
   clearTimeout(captionTimer);
+  if (activeTab === "studio" && tabId !== "studio") {
+    pausePreview(currentPreviewMode);
+    document.querySelector("#draft-preview video").pause();
+  }
   activeTab = ["studio", "radar", "gallery", "settings", "doctor"].includes(
     tabId,
   )
@@ -377,41 +386,27 @@ function switchTab(tabId) {
   scheduleCaptionPreview();
 }
 
+function selectMode(prefix, mode) {
+  for (const button of document.querySelectorAll(`button[id^="${prefix}-mode-"]`)) {
+    const active = button.id === `${prefix}-mode-${mode}`;
+    button.setAttribute("aria-pressed", String(active));
+    button.className = active
+      ? "px-2.5 py-0.5 bg-[var(--hooky-raised)] text-white font-medium rounded transition-all"
+      : "px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all";
+  }
+}
+
 function setFramingMode(mode) {
   activeFramingMode = mode;
-  ["auto", "fit", "center"].forEach((m) => {
-    const btn = document.getElementById(`frame-mode-${m}`);
-    btn.setAttribute("aria-pressed", String(m === mode));
-    if (m === mode) {
-      btn.className =
-        "px-2.5 py-0.5 bg-[var(--hooky-raised)] text-white font-medium rounded transition-all";
-    } else {
-      btn.className =
-        "px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all";
-    }
-  });
+  selectMode("frame", mode);
   applyVisualFramingState();
   if (document.readyState !== "loading") persistStudio();
 }
 
 function setSubtitleMode(style) {
   activeSubtitleMode = style;
-  ["auto", "gold", "hormozi", "clean", "minimal", "emerald", "crimson"].forEach(
-    (s) => {
-      const btn = document.getElementById(`sub-mode-${s}`);
-      if (btn) {
-        btn.setAttribute("aria-pressed", String(s === style));
-        if (s === style) {
-          btn.className =
-            "px-2.5 py-0.5 bg-[var(--hooky-raised)] text-white font-medium rounded transition-all";
-        } else {
-          btn.className =
-            "px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all";
-        }
-      }
-    },
-  );
-  renderSubtitles();
+  selectMode("sub", style);
+  prepareSubtitles();
   if (document.readyState !== "loading") persistStudio();
 }
 
@@ -420,6 +415,7 @@ function applyVisualFramingState() {
     activeFramingMode === "auto" ? autoDetectedFraming : activeFramingMode;
   const cropBox = document.getElementById("crop-box");
   const tag = document.getElementById("preview-mode-tag");
+  let center = 50;
 
   if (effectiveMode === "fit") {
     cropBox.style.width = "40%";
@@ -440,22 +436,28 @@ function applyVisualFramingState() {
     cropBox.style.width = `${width}%`;
     cropBox.style.height = `${height}%`;
     cropBox.style.bottom = "auto";
-    cropBox.style.left = `${(100 - sourceWidth) / 2 + (sourceWidth - width) * x}%`;
+    const left = (100 - sourceWidth) / 2 + (sourceWidth - width) * x;
+    center = left + width / 2;
+    cropBox.style.left = `${left}%`;
     cropBox.style.top = `${(100 - sourceHeight) / 2 + (sourceHeight - height) * y}%`;
     tag.innerText = `Crop · ${Math.round(x * 100)}% / ${Math.round(y * 100)}%`;
   }
+  cropBox.parentElement.style.setProperty("--crop-center", `${center}%`);
 }
 
-function switchPreviewMode(mode) {
-  clearTimeout(captionTimer);
-  currentPreviewMode = mode;
-  const inactive = document.getElementById(
-    mode === "player" ? "canvas-video-frame" : "youtube-embed-frame",
-  );
-  inactive.contentWindow?.postMessage(
+function pausePreview(mode) {
+  const player = mode === "player";
+  document.getElementById(player ? "local-source-preview" : "local-source-canvas").pause();
+  const frame = document.getElementById(player ? "youtube-embed-frame" : "canvas-video-frame");
+  if (frame.hasAttribute("src")) frame.contentWindow?.postMessage(
     JSON.stringify({ event: "command", func: "pauseVideo", args: [] }),
     "https://www.youtube-nocookie.com",
   );
+}
+
+function switchPreviewMode(mode) {
+  if (mode !== currentPreviewMode) pausePreview(currentPreviewMode);
+  currentPreviewMode = mode;
   scheduleCaptionPreview();
   const isPlayer = mode === "player";
   const localCanvas = document.getElementById("local-source-canvas");
@@ -505,28 +507,33 @@ function extractYouTubeId(url) {
   return m ? m[1] : null;
 }
 
+function selectedHook() {
+  return CURRENT_HOOKS.find((hook) => String(hook.id) === String(selectedHookId));
+}
+
 function selectHook(hookId) {
+  const index = CURRENT_HOOKS.findIndex((hook) => String(hook.id) === String(hookId));
+  if (index < 0 || projectLoading) return;
+  const list = document.getElementById("hooks-container");
+  list.querySelector('.hook-select[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+  list.children[index].querySelector(".hook-select").setAttribute("aria-pressed", "true");
   selectedHookId = String(hookId);
-  const hook = CURRENT_HOOKS.find((item) => String(item.id) === selectedHookId);
-  cropX = hook?.crop_x ?? 0.5;
-  cropY = hook?.crop_y ?? 0.5;
-  document.getElementById("crop-x").value = cropX * 100;
-  document.getElementById("crop-y").value = cropY * 100;
   wordIdx = 0;
   persistStudio();
-  renderHooksList();
   updateSelectedHookDetails();
 }
 
 function updateSelectedHookDetails() {
-  const hook =
-    CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId)) ||
-    (CURRENT_HOOKS.length > 0 ? CURRENT_HOOKS[0] : null);
+  const hook = selectedHook();
   const iframe = document.getElementById("youtube-embed-frame");
   const placeholder = document.getElementById("player-placeholder");
   const timeBadge = document.getElementById("transcript-time-badge");
-  const dialogueBox = document.getElementById("dialogue-lines-box");
-  const previewElem = document.getElementById("canvas-subtitle-preview");
+  document.getElementById("timing-error").textContent = "";
+  if (hook) {
+    document.getElementById("crop-x").value = (hook.crop_x ?? 0.5) * 100;
+    document.getElementById("crop-y").value = (hook.crop_y ?? 0.5) * 100;
+    applyVisualFramingState();
+  }
 
   const localMatch = sourceForHooks.match(/^local:([0-9a-f]{32})$/);
   const videoId = extractYouTubeId(sourceForHooks);
@@ -547,112 +554,101 @@ function updateSelectedHookDetails() {
     } else player.removeAttribute("src"); // Empty src can reload Studio inside the frame.
     player.classList.toggle("hidden", !embedUrl);
   }
-  const localCanvas = document.getElementById("local-source-canvas");
-  if (localMatch) {
-    const sourceUrl = `/api/sources/${localMatch[1]}/video`;
-    if (localCanvas.src !== new URL(sourceUrl, window.location.href).href) localCanvas.src = sourceUrl;
-    localCanvas.classList.toggle("hidden", currentPreviewMode !== "canvas");
-    if (hook) localCanvas.currentTime = hook.start;
-  } else { localCanvas.pause(); localCanvas.removeAttribute("src"); localCanvas.classList.add("hidden"); }
-  const localVideo = document.getElementById("local-source-preview");
-  if (localMatch) {
-    const sourceUrl = `/api/sources/${localMatch[1]}/video`;
-    if (localVideo.src !== new URL(sourceUrl, window.location.href).href) localVideo.src = sourceUrl;
-    localVideo.classList.remove("hidden");
-    localVideo.currentTime = hook?.start || 0;
-  } else { localVideo.pause(); localVideo.removeAttribute("src"); localVideo.classList.add("hidden"); }
-  if (placeholder) {
-    placeholder.classList.toggle("hidden", Boolean(embedUrl));
-    placeholder.querySelector("p").textContent = localMatch ? "Local video loaded." : hook
-      ? "Source playback is unavailable here. Preview captions in the 9:16 canvas, then export to watch your clip."
-      : "Enter a source URL, then detect hooks or run the pipeline.";
+  for (const id of ["local-source-preview", "local-source-canvas"]) {
+    const video = document.getElementById(id);
+    if (localMatch) {
+      const path = `/api/sources/${localMatch[1]}/video`;
+      if (video.getAttribute("src") !== path) video.src = path;
+      video.currentTime = hook?.start ?? 0;
+    } else if (video.hasAttribute("src")) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+    video.classList.toggle("hidden", !localMatch || (id === "local-source-canvas" && currentPreviewMode !== "canvas"));
   }
-  if (!hook) {
-    if (timeBadge) timeBadge.innerText = "--:-- - --:--";
-    if (dialogueBox)
-      dialogueBox.innerHTML =
-        '<p class="text-slate-500 text-xs italic">Select or detect a hook to view transcript cues.</p>';
-    if (previewElem)
-      previewElem.innerHTML =
-        '<span class="text-slate-500">Subtitle preview will appear here</span>';
-    renderCaptionEditor();
-    return;
-  }
-
-  document.getElementById("timing-start").value = hook.start;
-  document.getElementById("timing-end").value = hook.end;
-  if (timeBadge) {
-    timeBadge.innerText = `${hook.start_fmt} - ${hook.end_fmt} (${hook.duration})`;
-  }
+  placeholder.classList.toggle("hidden", Boolean(embedUrl || localMatch));
+  placeholder.querySelector("p").textContent = hook
+    ? "Source playback is unavailable here. Preview captions in the 9:16 canvas, then export to watch your clip."
+    : "Enter a source URL, then detect hooks or run the pipeline.";
+  document.getElementById("timing-start").value = hook?.start ?? "";
+  document.getElementById("timing-end").value = hook?.end ?? "";
+  timeBadge.textContent = hook ? hookTimingLabel(hook) : "--:-- - --:--";
+  prepareSubtitles();
   renderCaptionEditor();
-  renderSubtitles();
 }
 
-function captionText(hook, cue) {
-  return hook.caption_edits?.find((edit) => edit.start === cue.start && edit.end === cue.end)?.text ?? cue.text;
+function invalidCaptions(hook) {
+  return hook?.caption_edits?.some((edit) => !edit.text.trim() || edit.text.length > 1000);
 }
+
+function updateCaptionControls() {
+  const hook = selectedHook(), locked = studioBusy() || sourceChanged();
+  document.getElementById("caption-reset").disabled = locked || !hook?.caption_edits?.length;
+  document.getElementById("draft-render-btn").disabled = locked || !hook || invalidCaptions(hook);
+  return locked;
+}
+
 function renderCaptionEditor() {
-  const hook = CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId)),
+  const hook = selectedHook(),
     box = document.getElementById("dialogue-lines-box"),
     status = document.getElementById("caption-edit-status"),
     search = document.getElementById("caption-search"),
-    reset = document.getElementById("caption-reset");
-  const cues = Array.isArray(hook?.cues) ? hook.cues : [];
-  search.disabled = !cues.length;
-  reset.disabled = !hook?.caption_edits?.length;
-  if (!cues.length) {
+    locked = updateCaptionControls();
+  search.disabled = !hook?.cues?.length;
+  if (search.disabled) {
     box.innerHTML = hook?.dialogue?.map((line) => `<p>${escapeHtml(line.time)} · ${escapeHtml(line.text)}</p>`).join("") || "Select a moment to edit its captions.";
     status.textContent = hook ? "Analyze this source again to enable caption editing." : "";
     return;
   }
   const query = search.value.trim().toLowerCase(),
-    visible = cues.map((cue, index) => ({ cue, index })).filter(({ cue }) =>
-      cue.end > hook.start && cue.start < hook.end && captionText(hook, cue).toLowerCase().includes(query)),
-    total = cues.filter((cue) => cue.end > hook.start && cue.start < hook.end).length;
-  box.innerHTML = visible.map(({ cue, index }) => `
+    visible = clipCues.filter(({ text }) => text.toLowerCase().includes(query));
+  box.innerHTML = visible.map(({ start, text, index }) => `
     <div class="caption-phrase">
-      <label for="caption-${index}">Caption at ${escapeHtml(formatSecondsToMMSS(cue.start))} (${cue.start.toFixed(3)}s)</label>
-      <textarea id="caption-${index}" rows="2" maxlength="1000" aria-invalid="${!captionText(hook, cue).trim()}" aria-describedby="caption-edit-status" oninput="editCaption(${index}, this)">${escapeHtml(captionText(hook, cue))}</textarea>
+      <label for="caption-${index}">Caption at ${escapeHtml(formatSecondsToMMSS(start))} (${start.toFixed(3)}s)</label>
+      <textarea id="caption-${index}" rows="2" maxlength="1000" ${locked ? "disabled" : ""} aria-invalid="${!text.trim()}" aria-describedby="caption-edit-status" oninput="editCaption(${index}, this)">${escapeHtml(text)}</textarea>
     </div>`).join("") || "No captions match your search. Clear the search to show this clip's captions.";
-  status.textContent = hook.caption_edits?.some((edit) => !edit.text.trim())
+  status.textContent = invalidCaptions(hook)
     ? "Enter caption text before exporting, or reset the captions."
-    : `${visible.length} of ${total} captions shown. ${hook.caption_edits?.length ? "Edits restored." : ""}`;
+    : `${visible.length} of ${clipCues.length} captions shown. ${hook.caption_edits?.length ? "Edits restored." : ""}`;
 }
 function editCaption(index, field) {
-  const hook = CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId)), cue = hook?.cues?.[index];
-  if (!cue) return;
+  const hook = selectedHook(), cue = hook?.cues?.[index];
+  if (!cue || field.disabled) return;
   hook.caption_edits = (hook.caption_edits || []).filter((edit) => edit.start !== cue.start || edit.end !== cue.end);
   if (field.value !== cue.text) hook.caption_edits.push({ start: cue.start, end: cue.end, text: field.value });
   field.setAttribute("aria-invalid", String(!field.value.trim()));
-  const saved = persistStudio();
-  document.getElementById("caption-edit-status").textContent = !field.value.trim()
+  const saved = persistStudio(), invalid = invalidCaptions(hook);
+  document.getElementById("caption-edit-status").textContent = invalid
     ? "Enter caption text before exporting, or reset the captions."
     : saved ? "Caption changes saved in this browser. Export uses these edits." : "Caption changes kept for this session. Browser storage is unavailable.";
-  document.getElementById("caption-reset").disabled = !hook.caption_edits.length;
+  updateCaptionControls();
   const alert = document.getElementById("studio-alert");
-  if (field.value.trim() && alert.textContent.startsWith("Correct empty or oversized caption")) alert.classList.add("hidden");
+  if (!invalid && alert.textContent.startsWith("Correct empty or oversized caption")) alert.classList.add("hidden");
   wordIdx = 0;
-  renderSubtitles();
+  prepareSubtitles();
 }
 function resetCaptions() {
-  const hook = CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId));
-  if (!hook) return;
+  const hook = selectedHook();
+  if (!hook || studioBusy() || sourceChanged()) return;
   hook.caption_edits = [];
   persistStudio();
+  wordIdx = 0;
+  prepareSubtitles();
   renderCaptionEditor();
-  renderSubtitles();
   document.getElementById("caption-edit-status").textContent = "Original captions restored.";
   const alert = document.getElementById("studio-alert");
   if (alert.textContent.startsWith("Correct empty or oversized caption")) alert.classList.add("hidden");
   document.getElementById("caption-search").focus();
 }
 
-function renderSubtitles() {
-  const hook =
-    CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId)) ||
-    (CURRENT_HOOKS.length > 0 ? CURRENT_HOOKS[0] : null);
+// Resolve the clip once per edit. Playback only changes the current word.
+function prepareSubtitles() {
+  const hook = selectedHook();
   const previewElem = document.getElementById("canvas-subtitle-preview");
-  if (!previewElem) return;
+  clipCues = [];
+  previewWords = [];
+  previewWord = null;
   if (!hook) {
     previewElem.innerHTML =
       '<span class="text-slate-500">Subtitle preview will appear here</span>';
@@ -661,41 +657,47 @@ function renderSubtitles() {
 
   const style =
     activeSubtitleMode === "auto" ? autoDetectedStyle : activeSubtitleMode;
-  const editedWords = (hook.cues || []).filter((cue) => cue.end > hook.start && cue.start < hook.end)
-    .flatMap((cue) => captionText(hook, cue).trim().split(/\s+/).filter(Boolean));
-  const words = editedWords.length ? editedWords :
-    hook.words && hook.words.length > 0
-      ? hook.words
-      : hook.title
-        ? hook.title.toUpperCase().split(/\s+/)
-        : ["HOOKY", "CLIP"];
-  const rawWord = words[wordIdx % words.length];
-  const activeWord = escapeHtml(
-    typeof rawWord === "object" ? rawWord.word || rawWord.text || "" : rawWord,
-  );
-
-  let styledHTML = "";
-  if (style === "gold") {
-    styledHTML = `<span class="text-white">${escapeHtml(hook.title || "")}</span> <span class="text-[#ffd166] font-medium text-sm">${activeWord}</span>`;
-  } else if (style === "hormozi") {
-    styledHTML = `<span class="bg-[#ffff00] text-black px-1.5 py-0.5 font-bold uppercase text-sm">${activeWord}</span>`;
-  } else if (style === "emerald") {
-    styledHTML = `<span class="text-white">${escapeHtml(hook.title || "")}</span> <span class="text-[var(--hooky-accent)] font-medium underline decoration-1">${activeWord}</span>`;
-  } else if (style === "crimson") {
-    styledHTML = `<span class="text-[#ef4444] font-medium text-sm">${activeWord}</span>`;
-  } else if (style === "minimal") {
-    styledHTML = `<span class="text-slate-100 border-b border-white">${activeWord}</span>`;
-  } else {
-    styledHTML = `<span class="text-white bg-black/80 px-2 py-0.5 border border-white/20">${activeWord}</span>`;
+  const edits = new Map(hook.caption_edits?.map(({start, end, text}) => [`${start}:${end}`, text]));
+  hook.cues?.forEach((cue, index) => {
+    if (cue.end <= hook.start || cue.start >= hook.end) return;
+    const text = edits.get(`${cue.start}:${cue.end}`) ?? cue.text;
+    clipCues.push({ index, start: cue.start, text });
+    previewWords.push(...(text.match(/\S+/g) || []));
+  });
+  if (!previewWords.length) {
+    previewWords = hook.words?.length ? hook.words : (hook.title || "Hooky clip").toUpperCase().split(/\s+/);
   }
-  previewElem.innerHTML = styledHTML;
+  const classes = {
+    gold: "text-[#ffd166] font-medium text-sm",
+    hormozi: "bg-[#ffff00] text-black px-1.5 py-0.5 font-bold uppercase text-sm",
+    emerald: "text-[#6ee7b7] font-medium underline decoration-1",
+    crimson: "text-[#ef4444] font-medium text-sm",
+    minimal: "text-slate-100 border-b border-white",
+  };
+  const word = document.createElement("span");
+  word.className = classes[style] || "text-white bg-black/80 px-2 py-0.5 border border-white/20";
+  previewWord = document.createTextNode("");
+  word.append(previewWord);
+  if (style === "gold" || style === "emerald") {
+    const title = document.createElement("span");
+    title.className = "text-white";
+    title.textContent = hook.title || "";
+    previewElem.replaceChildren(title, " ", word);
+  } else previewElem.replaceChildren(word);
+  renderSubtitles();
+}
+
+function renderSubtitles() {
+  if (!previewWord) return;
+  const word = previewWords[wordIdx % previewWords.length];
+  previewWord.data = typeof word === "object" ? word.word || word.text || "" : word;
+}
+
+function hookTimingLabel(hook) {
+  return `${hook.start_fmt ?? formatSecondsToMMSS(hook.start)} - ${hook.end_fmt ?? formatSecondsToMMSS(hook.end)} (${hook.duration ?? (hook.end - hook.start).toFixed(1) + "s"})`;
 }
 
 function renderHooksList() {
-  updateJobControls();
-  const focusedHookId = document.activeElement?.dataset.hookId;
-  const focusedExport =
-    document.activeElement?.hasAttribute("data-export-hook");
   const container = document.getElementById("hooks-container");
   if (!container) return;
 
@@ -706,6 +708,7 @@ function renderHooksList() {
   summary.textContent = currentAnalysisTopic ? `Topic: ${currentAnalysisTopic}. ${CURRENT_HOOKS.length} matches. ${analysisNotice}` : "";
 
   if (CURRENT_HOOKS.length === 0) {
+    updateJobControls();
     if (selectedAnalysisId && currentAnalysisTopic) {
       container.innerHTML = '<div class="brutal-card p-5"><p>No matching spoken moments found.</p><p>Try a broader topic or clear it to detect general hooks.</p></div>';
       return;
@@ -725,17 +728,13 @@ function renderHooksList() {
 
   container.innerHTML = CURRENT_HOOKS.map((h, idx) => {
     const isSelected = String(h.id) === String(selectedHookId);
-    const borderClass = isSelected
-      ? "border-[var(--hooky-accent)] bg-[var(--hooky-raised)]"
-      : "border-white/[0.08] bg-[var(--hooky-panel)] hover:border-white/20";
-
     return `
-          <div
-            class="hook-card p-4 border ${borderClass} rounded-lg transition-all cursor-pointer space-y-2.5 group"
+            <div
+              class="hook-card border border-white/[0.08] bg-[var(--hooky-panel)] hover:border-white/20 transition-colors space-y-2.5 group"
           >
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2">
-                <span class="w-5 h-5 grid place-items-center bg-[var(--hooky-bg)] text-slate-400 font-mono text-[10px] rounded border border-white/10">0${idx + 1}</span>
+                  <span class="min-w-5 h-5 grid place-items-center bg-[var(--hooky-bg)] text-slate-400 font-mono text-[10px] rounded border border-white/10">${String(idx + 1).padStart(2, "0")}</span>
                 <span class="text-[11px] font-mono px-2 py-0.5 bg-white/5 text-slate-300 border border-white/10 rounded">
                   ${escapeHtml(h.category || "AI-selected")}
                 </span>
@@ -757,11 +756,9 @@ function renderHooksList() {
 
             <div class="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[11px] font-mono">
               <label class="batch-select-label"><input type="checkbox" data-batch-hook="${escapeHtml(h.id)}" ${h.export_selected ? "checked" : ""} onchange="setBatchSelection(this.dataset.batchHook, this.checked)" aria-label="Select ${escapeHtml(h.title)} for batch export" /> Select for export</label>
-              <span class="text-slate-400 tabular">
-                ${escapeHtml(h.start_fmt)} - ${escapeHtml(h.end_fmt)} (${escapeHtml(h.duration)})
-              </span>
+                <span class="hook-timing text-slate-400 tabular">${escapeHtml(hookTimingLabel(h))}</span>
               <button
-                data-export-hook="true" ${activeJobId || jobStarting || jobsLoading || jobsFailed || sourceForHooks !== document.getElementById("source-url").value.trim() ? "disabled" : ""} data-hook-id="${escapeHtml(h.id)}" onclick="event.stopPropagation(); renderSingleHookById(this.dataset.hookId)"
+                  data-export-hook="true" data-hook-id="${escapeHtml(h.id)}" onclick="renderSingleHookById(this.dataset.hookId)"
                 class="px-2.5 py-1 bg-[var(--hooky-raised)] hover:bg-white hover:text-black border border-white/10 text-white rounded transition-all"
               >
                 Export reel →
@@ -770,16 +767,7 @@ function renderHooksList() {
           </div>
         `;
   }).join("");
-  if (focusedHookId)
-    [...container.querySelectorAll("[data-hook-id]")]
-      .find(
-        (button) =>
-          button.dataset.hookId === focusedHookId &&
-          button.hasAttribute("data-export-hook") === focusedExport,
-      )
-      ?.focus({ preventScroll: true });
-  lucide.createIcons();
-  updateBatchButton();
+  updateJobControls();
 }
 
 function scheduleCaptionPreview() {
@@ -822,9 +810,7 @@ function validTiming(start, end) {
   );
 }
 function setHookTiming(start, end) {
-  const hook = CURRENT_HOOKS.find(
-    (h) => String(h.id) === String(selectedHookId),
-  );
+  const hook = selectedHook();
   const alert = document.getElementById("timing-error");
   if (!hook) {
     alert.textContent = "Select a moment before editing timing.";
@@ -839,6 +825,7 @@ function setHookTiming(start, end) {
     return false;
   }
   alert.textContent = "";
+  if (hook.start === start && hook.end === end) return true;
   Object.assign(hook, {
     start,
     end,
@@ -848,7 +835,8 @@ function setHookTiming(start, end) {
   });
   persistStudio();
   updateSelectedHookDetails();
-  renderHooksList();
+  const card = document.querySelector('.hook-select[aria-pressed="true"]')?.closest(".hook-card");
+  if (card) card.querySelector(".hook-timing").textContent = hookTimingLabel(hook);
   return true;
 }
 function applyTiming() {
@@ -860,9 +848,7 @@ function applyTiming() {
   );
 }
 function nudgeTime(type, delta) {
-  const hook = CURRENT_HOOKS.find(
-    (h) => String(h.id) === String(selectedHookId),
-  );
+  const hook = selectedHook();
   if (hook)
     setHookTiming(
       type === "start" ? Number(hook.start) + delta : Number(hook.start),
@@ -912,10 +898,14 @@ function toggleTerminalLogs() {
 
 // ==================== ENGINE API CALLS ====================
 
+function studioBusy() {
+  return jobStarting || sourceUploading || Boolean(activeJobId) || jobsLoading || jobsFailed || projectLoading;
+}
+function sourceChanged() {
+  return sourceForHooks !== document.getElementById("source-url").value.trim();
+}
 function updateJobControls() {
-  const busy = jobStarting || sourceUploading || Boolean(activeJobId) || jobsLoading || jobsFailed || projectLoading;
-  const changedSource =
-    sourceForHooks !== document.getElementById("source-url").value.trim();
+  const busy = studioBusy(), changedSource = sourceChanged();
   document.getElementById("source-state").textContent =
     CURRENT_HOOKS.length && changedSource
       ? "Source changed. Detect hooks before exporting its moments."
@@ -934,7 +924,7 @@ function updateJobControls() {
   document.querySelectorAll(".studio-overrides button, .hook-select, #timing-start, #timing-end").forEach((control) => { control.disabled = projectLoading; });
   updateProjectControls();
   document.querySelectorAll(".caption-phrase textarea").forEach((field) => { field.disabled = busy || changedSource; });
-  document.getElementById("caption-reset").disabled = busy || changedSource || !CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId))?.caption_edits?.length;
+  updateCaptionControls();
   document
     .querySelectorAll("[data-export-hook]")
     .forEach((button) => (button.disabled = busy || changedSource));
@@ -1081,8 +1071,7 @@ function hydrateAnalysis(job, restoreEdits = false) {
           duration: (edit.end - edit.start).toFixed(1) + "s",
         });
     });
-  if (!CURRENT_HOOKS.some((h) => String(h.id) === String(selectedHookId)))
-    selectedHookId = CURRENT_HOOKS[0]?.id || null;
+  if (!selectedHook()) selectedHookId = CURRENT_HOOKS[0]?.id ?? null;
   autoDetectedFraming = job.result?.recommended_framing || "fit";
   autoDetectedStyle = job.result?.recommended_style || "gold";
   document.getElementById("crop-x").dataset.width = job.result?.source_width || "";
@@ -1092,7 +1081,6 @@ function hydrateAnalysis(job, restoreEdits = false) {
     (autoDetectedFraming === "fit" ? "Canvas fit" : "Center crop") +
     " + " +
     autoDetectedStyle;
-  applyVisualFramingState();
   renderHooksList();
   updateSelectedHookDetails();
   updateOnboarding();
@@ -1144,7 +1132,6 @@ async function finishJob(job) {
       "[job] Cancelled. Your source and selected moments are still here.",
     );
   persistStudio();
-  renderHooksList();
   updateJobControls();
   renderJobHistory();
   updateOnboarding();
@@ -1353,11 +1340,9 @@ async function triggerAnalyze() {
 }
 function updateBatchButton() {
   const count = CURRENT_HOOKS.filter((hook) => hook.export_selected).length;
-  const busy = jobStarting || sourceUploading || Boolean(activeJobId) || jobsLoading || jobsFailed || projectLoading;
   const button = document.getElementById("batch-render-btn");
   button.textContent = `Export selected (${count})`;
-  button.disabled = count < 1 || busy || sourceForHooks !== document.getElementById("source-url").value.trim();
-  document.getElementById("draft-render-btn").disabled = !CURRENT_HOOKS.length || busy;
+  button.disabled = count < 1 || studioBusy() || sourceChanged();
 }
 function setBatchSelection(id, selected) {
   const hook = CURRENT_HOOKS.find((item) => String(item.id) === String(id));
@@ -1366,9 +1351,8 @@ function setBatchSelection(id, selected) {
   persistStudio();
 }
 function resetCrop() {
-  cropX = cropY = 0.5;
   document.getElementById("crop-x").value = document.getElementById("crop-y").value = 50;
-  const hook = CURRENT_HOOKS.find((item) => String(item.id) === String(selectedHookId));
+  const hook = selectedHook();
   if (hook) hook.crop_x = hook.crop_y = 0.5;
   applyVisualFramingState();
   persistStudio();
@@ -1425,14 +1409,14 @@ function selectedClipPayload(hook) {
   return { id: hook.id, start: Number(hook.start), end: Number(hook.end), title: hook.title || "Hooky Reel",
     style: activeSubtitleMode === "auto" ? autoDetectedStyle : activeSubtitleMode,
     framing: activeFramingMode === "auto" ? autoDetectedFraming : activeFramingMode,
-    crop_x: hook.crop_x ?? cropX, crop_y: hook.crop_y ?? cropY,
+    crop_x: hook.crop_x ?? 0.5, crop_y: hook.crop_y ?? 0.5,
     ...(hook.caption_edits?.length ? { caption_edits: hook.caption_edits } : {}) };
 }
 async function renderSelectedClips() {
   if (!applyTiming()) return;
   const clips = CURRENT_HOOKS.filter((hook) => hook.export_selected);
   if (!clips.length || sourceForHooks !== document.getElementById("source-url").value.trim()) return;
-  const invalid = clips.find((hook) => !validTiming(Number(hook.start), Number(hook.end)) || hook.caption_edits?.some((edit) => !edit.text.trim() || edit.text.length > 1000));
+  const invalid = clips.find((hook) => !validTiming(Number(hook.start), Number(hook.end)) || invalidCaptions(hook));
   if (invalid) { selectHook(invalid.id); return appendConsoleLog("[error] Fix invalid timing or captions on each selected clip before exporting."); }
   const url = document.getElementById("source-url").value.trim();
   const shared = selectedClipPayload(clips[0]);
@@ -1440,16 +1424,13 @@ async function renderSelectedClips() {
     video_title: currentSourceVideoTitle, clips: clips.map((hook) => selectedClipPayload(hook)) });
 }
 async function renderDraftPreview() {
-  const hook = CURRENT_HOOKS.find((item) => String(item.id) === String(selectedHookId));
-  if (!hook) return;
-  if (!applyTiming()) return;
+  const hook = selectedHook();
+  if (!hook || studioBusy() || sourceChanged() || invalidCaptions(hook) || !applyTiming()) return;
   const payload = { url: document.getElementById("source-url").value.trim(), ...selectedClipPayload(hook), video_title: currentSourceVideoTitle };
   await startJob("draft", "/api/jobs/draft", payload);
 }
 async function renderSelectedHook() {
-  const hook =
-    CURRENT_HOOKS.find((h) => String(h.id) === String(selectedHookId)) ||
-    CURRENT_HOOKS[0];
+  const hook = selectedHook();
   if (!hook)
     return appendConsoleLog("[error] Detect hooks and select a moment first.");
   await renderSingleHookById(hook.id);
@@ -1471,7 +1452,8 @@ async function renderSingleHookById(hookId) {
     return appendConsoleLog(
       "[error] Correct clip start and end before exporting.",
     );
-  if (hook.caption_edits?.some((edit) => !edit.text.trim() || edit.text.length > 1000)) {
+  if (invalidCaptions(hook)) {
+    document.getElementById("caption-search").value = "";
     selectHook(hook.id);
     appendConsoleLog("[error] Correct empty or oversized caption text before exporting, or reset captions.");
     document.querySelector('#dialogue-lines-box textarea[aria-invalid="true"]')?.focus();
@@ -1835,7 +1817,7 @@ function renderChannelsTable() {
             <td class="p-3 text-slate-400 font-mono tabular">${escapeHtml(clips)}</td>
             <td class="p-3 text-slate-400 font-mono">${escapeHtml(focus)}</td>
             <td class="p-3 text-right">
-              <button onclick="removeChannel(${idx})" aria-label="Remove ${escapeHtml(handle)}" class="text-red-400 hover:text-red-300 font-mono text-[11px]">
+              <button onclick="removeChannel(${idx})" aria-label="Remove ${escapeHtml(handle)}" class="text-[var(--hooky-danger)] hover:underline font-mono text-[11px]">
                 Remove
               </button>
             </td>
@@ -2111,7 +2093,7 @@ async function loadDoctorReport() {
         (c) => `
           <div class="p-3 bg-[var(--hooky-panel)] border border-white/[0.08] rounded-md flex items-center justify-between text-xs font-mono">
             <div class="flex items-center gap-2">
-              <span class="${c.ok ? "text-[var(--hooky-accent)]" : c.required === false ? "text-slate-400" : "text-red-400"} font-medium">
+              <span class="${c.ok ? "text-[var(--hooky-accent)]" : c.required === false ? "text-slate-400" : "text-[var(--hooky-danger)]"} font-medium">
                 ${c.ok ? "✓ pass" : c.required === false ? "optional" : "✗ fail"}
               </span>
               <span class="text-white font-medium">${escapeHtml(c.name)}</span>

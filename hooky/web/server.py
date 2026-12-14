@@ -21,6 +21,7 @@ from urllib.parse import quote, unquote
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
@@ -125,7 +126,7 @@ async def security_middleware(request: Request, call_next):
 
 STATIC_DIR = Path(__file__).parent / "static"
 INDEX_HTML = STATIC_DIR / "index.html"
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/static", GZipMiddleware(StaticFiles(directory=STATIC_DIR), minimum_size=1024, compresslevel=4), name="static")
 
 _JOBS: dict[str, dict[str, Any]] = {}
 _MANAGER: JobManager | None = None

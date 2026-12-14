@@ -182,6 +182,10 @@ def test_index_assets_are_served_locally():
     assets = set(re.findall(r'(?:src|href)="(/static/[^\"]+)"', index.text))
     assert "/static/studio.js" in assets
     assert "/static/projects.js" in assets
+    assert {"/static/favicon.svg", "/static/apple-touch-icon.png"} <= assets
+    studio_css = fresh_client.get("/static/studio.css").text
+    assets.update(re.findall(r"url\(['\"]?(/static/[^)'\"]+)", studio_css))
+    assert "/static/brand-wordmark.svg" in assets
     for asset in assets:
         response = fresh_client.get(asset)
         assert response.status_code == 200, asset
@@ -190,6 +194,14 @@ def test_index_assets_are_served_locally():
     assert "system-ui" in fresh_client.get("/static/brand.css").text
     for font in fonts:
         assert fresh_client.get(font if font.startswith("/") else "/static/" + font).status_code == 200
+
+
+def test_studio_script_compression_preserves_the_served_source():
+    plain = client.get("/static/studio.js", headers={"Accept-Encoding": "identity"})
+    compressed = client.get("/static/studio.js", headers={"Accept-Encoding": "gzip"})
+    assert compressed.headers.get("content-encoding") == "gzip"
+    assert "content-encoding" not in plain.headers
+    assert compressed.content == plain.content == (server.STATIC_DIR / "studio.js").read_bytes()
 
 
 @pytest.mark.parametrize("path", ["/", "/static/studio.js", "/api/channels"])
