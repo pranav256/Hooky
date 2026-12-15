@@ -16,6 +16,7 @@ from pathlib import Path
 from ..config import AUDIO_NORMALIZATION, CLIP_HEIGHT, CLIP_WIDTH, OUTPUT_DIR, TARGET_FPS
 from .lowspec import (AUDIO_BITRATE, X264_CRF, X264_PRESET,
                       lowspec_encode_args, lowspec_input_args)
+from .source_text import CueIndex
 from .subtitles import build_ass, FONT_OVERRIDE, STYLES
 from .utils import format_timestamp, has_audio, vertical_crop_filter, get_stream_durations
 from .checkpoints import atomic_json, digest, file_revision, source_id, clip_id
@@ -180,10 +181,11 @@ def cut_all_clips(video_path: Path, clips: list[dict], output_dir: Path | None =
     source_signature = file_revision(video_path)
     render_state_path = output_dir / "render_state.json"
     render_state = _load_render_state(render_state_path)
+    transcript = CueIndex(words or [])
 
     for i, clip in enumerate(clips, start=1):
         start, end = float(clip["start"]), float(clip["end"])
-        selected_words = [w for w in words or [] if w["start"] < end and w["end"] > start]
+        selected_words = transcript.overlapping(start, end)
         identity = clip.get("clip_id") or clip_id(source_id(video_path), start, end)
         signature = {
             "version": 3, **source_signature,

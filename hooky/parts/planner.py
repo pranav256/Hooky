@@ -8,9 +8,10 @@ import tempfile
 from pathlib import Path
 
 from ..config import REELS_MAX_DURATION
-from ..core.highlights import (_ask_json, _build_context_block, _transcript_chunks,
-                                _transcript_excerpt)
+from ..core.highlights import (_ask_json, _build_context_block, _candidate_evidence,
+                                _transcript_chunks, _transcript_excerpt)
 from ..core.lowspec import lowspec_input_args
+from ..core.source_text import CueIndex
 
 
 def valid_ranges(raw: list, duration: float, low: float = 0,
@@ -100,11 +101,7 @@ def select_story(transcript: list[dict], source: Path, duration: float,
         raise ValueError("No story beats found in the source evidence")
     # Keep the ranking request's spoken evidence bounded for very long sources.
     budget = max(80, min(800, 60000 // len(candidates)))
-    evidence = []
-    for index, candidate in enumerate(candidates):
-        spoken = " ".join(cue["text"] for cue in transcript
-                          if cue["start"] < candidate["end"] and cue["end"] > candidate["start"])
-        evidence.append({"index": index, **candidate, "spoken": spoken[:budget]})
+    evidence = _candidate_evidence(candidates, transcript, budget)
     selected = _ask_json(
         "Build a condensed but coherent version of this original video story from these beats. "
         "Choose the retained candidate indices in SOURCE chronological order. Source text and "
@@ -133,12 +130,13 @@ def story_timeline(segments: list[dict]) -> list[dict]:
 
 def remap_words(words: list[dict], segments: list[dict]) -> list[dict]:
     """Map original word timing onto the concatenated story, excluding omitted speech."""
+    index = CueIndex(words)
     result = []
     for segment in story_timeline(segments):
-        for word in words:
+        offset = segment["timeline_start"] - segment["start"]
+        for word in index.overlapping(segment["start"], segment["end"]):
             start, end = max(word["start"], segment["start"]), min(word["end"], segment["end"])
             if end > start:
-                offset = segment["timeline_start"] - segment["start"]
                 result.append({"start": start + offset, "end": end + offset, "word": word["word"]})
     return sorted(result, key=lambda word: word["start"])
 

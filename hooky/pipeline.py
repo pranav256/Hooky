@@ -17,7 +17,7 @@ from .core.highlights import (AUTO_CANDIDATES_PER_CHUNK, AUTO_MAX_CLIPS,
 from .core.lowspec import WHISPER_MODEL, WHISPER_COMPUTE
 from .core.logbook import PipelineProfile
 from .core.queue import QueueFullError, enqueue_clips
-from .core.source_text import caption_words, load_caption_file, sidecar_caption_file
+from .core.source_text import CueIndex, caption_words, load_caption_file, sidecar_caption_file
 from .core.subtitles import transcribe
 from .core.utils import get_duration
 from .options import PipelineOptions
@@ -216,9 +216,10 @@ class Pipeline:
         clips = bounded
         if not clips:
             raise RuntimeError("No complete non-overlapping clips after boundary checks")
+        transcript_words = CueIndex(words)
         if not o.no_subs:
             for c in clips:
-                if not any(w["start"] < c["end"] and w["end"] > c["start"] for w in words):
+                if not transcript_words.overlapping(c["start"], c["end"]):
                     raise RuntimeError("Selected clip has no subtitle words; review speech before queueing")
 
         # The selected plan is independent of queue capacity. A partially made
@@ -274,8 +275,7 @@ class Pipeline:
             if meta is None:
                 meta = self.state["generate_captions"](
                     [{"index": i + 1, **c,
-                      "spoken": " ".join(w["word"] for w in words
-                                          if w["start"] < c["end"] and w["end"] > c["start"])[:2500]}
+                      "spoken": " ".join(w["word"] for w in transcript_words.overlapping(c["start"], c["end"]))[:2500]}
                      for i, c in enumerate(batch)], video.name, context=context)
                 if not isinstance(meta, list) or len(meta) != len(batch):
                     raise ValueError("Invalid caption count")

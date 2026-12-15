@@ -71,3 +71,11 @@ def test_caption_editor_rejects_invalid_input(edits):
     with pytest.raises(ValueError):
         validate_caption_edits(edits)
 
+
+def test_cue_index_excludes_touching_edges_and_preserves_nested_cues():
+    from hooky.core.source_text import CueIndex
+
+    cues = [{"start": 0, "end": 2}, {"start": 2, "end": 4}, {"start": 4, "end": 6}]
+    assert CueIndex(cues).overlapping(2, 4) == [cues[1]]
+    nested = [{"start": 0, "end": 9}, *cues]
+    assert CueIndex(nested).overlapping(4, 5) == [nested[0], cues[2]]

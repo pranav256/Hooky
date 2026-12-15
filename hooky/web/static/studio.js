@@ -270,6 +270,9 @@ function dismissOnboarding() {
 
 document.addEventListener("DOMContentLoaded", () => {
   lucide.createIcons();
+  new MutationObserver(renderJobHistory).observe(document.querySelector(".jobs-history"), {
+    attributeFilter: ["open"],
+  });
   document.querySelectorAll("label").forEach((label) => {
     const input = label.parentElement.querySelector("input,select,textarea");
     if (!label.htmlFor && input?.id) label.htmlFor = input.id;
@@ -809,6 +812,10 @@ function validTiming(start, end) {
     Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start
   );
 }
+function hookTiming(start, end) {
+  return { start, end, start_fmt: formatSecondsToMMSS(start), end_fmt: formatSecondsToMMSS(end),
+    duration: (end - start).toFixed(1) + "s" };
+}
 function setHookTiming(start, end) {
   const hook = selectedHook();
   const alert = document.getElementById("timing-error");
@@ -826,13 +833,7 @@ function setHookTiming(start, end) {
   }
   alert.textContent = "";
   if (hook.start === start && hook.end === end) return true;
-  Object.assign(hook, {
-    start,
-    end,
-    start_fmt: formatSecondsToMMSS(start),
-    end_fmt: formatSecondsToMMSS(end),
-    duration: (end - start).toFixed(1) + "s",
-  });
+  Object.assign(hook, hookTiming(start, end));
   persistStudio();
   updateSelectedHookDetails();
   const card = document.querySelector('.hook-select[aria-pressed="true"]')?.closest(".hook-card");
@@ -938,11 +939,17 @@ function completedClipIndices(job, seen = new Set()) {
   if (seen.has(job.id)) return new Set();
   seen.add(job.id);
   const planned = plannedJobClips(job) || [], outcomes = job.result?.clips;
-  const completed = new Set(planned.flatMap((clip, index) =>
-    job.status === "completed" || (Array.isArray(outcomes)
-      ? outcomes.some(outcome => outcome.index === index && outcome.status === "completed")
-      : index < (job.output_files?.length || 0)) ? [index] : []));
-  for (const recovery of jobs.filter(candidate => candidate.request?.resume_of === job.id)) {
+  const completed = new Set();
+  if (job.status === "completed" || !Array.isArray(outcomes)) {
+    const count = job.status === "completed" ? planned.length : Math.min(planned.length, job.output_files?.length || 0);
+    for (let i = 0; i < count; i++) completed.add(i);
+  } else {
+    for (const { index, status } of outcomes) {
+      if (status === "completed" && Number.isInteger(index) && index >= 0 && index < planned.length) completed.add(index);
+    }
+  }
+  for (const recovery of jobs) {
+    if (recovery.request?.resume_of !== job.id) continue;
     for (const index of completedClipIndices(recovery, seen)) {
       const originalIndex = recovery.request.resume_indices?.[index];
       if (Number.isInteger(originalIndex) && originalIndex >= 0 && originalIndex < planned.length)
@@ -952,6 +959,7 @@ function completedClipIndices(job, seen = new Set()) {
   return completed;
 }
 function renderJobHistory() {
+  if (!document.querySelector(".jobs-history").open) return;
   const container = document.getElementById("jobs-list");
   container.replaceChildren();
   jobs.forEach((job) => {
@@ -1009,14 +1017,21 @@ function renderJobHistory() {
 function rememberJob(job) {
   const index = jobs.findIndex((existing) => existing.id === job.id);
   if (index < 0) jobs.unshift(job);
-  else jobs[index] = { ...jobs[index], ...job };
-  const active = jobs.filter((job) => !TERMINAL_JOBS.has(job.status)),
-    terminal = jobs.filter((job) => TERMINAL_JOBS.has(job.status));
-  jobs = [...active, ...terminal.slice(0, 100)];
+  else {
+    job = { ...jobs[index], ...job };
+    jobs[index] = job;
+  }
+  const active = [], terminal = [];
+  for (const entry of jobs) {
+    if (!TERMINAL_JOBS.has(entry.status)) active.push(entry);
+    else if (terminal.length < 100) terminal.push(entry);
+  }
+  jobs = active.concat(terminal);
   renderJobHistory();
+  return job;
 }
 function showJob(job) {
-  job = { ...jobs.find((existing) => existing.id === job.id), ...job };
+  job = rememberJob(job);
   document.getElementById("pipeline-stepper").classList.remove("hidden");
   document.getElementById("pipeline-stepper").dataset.state = job.status;
   document.getElementById("active-task-id").textContent = job.id;
@@ -1032,12 +1047,12 @@ function showJob(job) {
   jobLogOffsets.set(job.id, offset + logs.length);
   while (jobLogOffsets.size > 100)
     jobLogOffsets.delete(jobLogOffsets.keys().next().value);
-  rememberJob(job);
   if (
     (job.result?.hooks?.length || (job.type === "analyze" && job.status === "completed" && Array.isArray(job.result?.hooks))) &&
     (selectedAnalysisId !== job.id || !CURRENT_HOOKS.length)
   )
     hydrateAnalysis(job);
+  return job;
 }
 function hydrateAnalysis(job, restoreEdits = false) {
   const source = job.url || job.target || job.result?.url || "";
@@ -1054,23 +1069,28 @@ function hydrateAnalysis(job, restoreEdits = false) {
   currentAnalysisTopic = job.result?.topic || job.request?.topic || "";
   analysisNotice = job.result?.notice || "";
   document.getElementById("clip-topic").value = currentAnalysisTopic;
-  if (restoreEdits)
-    (window._restoredTiming || []).forEach((edit) => {
-      if (!edit || typeof edit !== "object") return;
-      const hook = CURRENT_HOOKS.find((h) => String(h.id) === String(edit.id));
-      if (hook && validTiming(edit.start, edit.end))
-        Object.assign(hook, { start: edit.start, end: edit.end,
-          crop_x: Number.isFinite(edit.crop_x) ? Math.max(0, Math.min(1, edit.crop_x)) : 0.5,
-          crop_y: Number.isFinite(edit.crop_y) ? Math.max(0, Math.min(1, edit.crop_y)) : 0.5,
-          export_selected: Boolean(edit.export_selected),
-          caption_edits: Array.isArray(edit.caption_edits) ? edit.caption_edits.slice(0, 200).filter((cue) =>
-            cue && typeof cue === "object" && typeof cue.text === "string" && cue.text.length <= 1000 && !cue.text.includes("\0") &&
-            hook.cues?.some((original) => original.start === cue.start && original.end === cue.end)) : [] }, {
-          start_fmt: formatSecondsToMMSS(edit.start),
-          end_fmt: formatSecondsToMMSS(edit.end),
-          duration: (edit.end - edit.start).toFixed(1) + "s",
-        });
-    });
+  if (restoreEdits && window._restoredTiming?.length) {
+    const hooks = new Map();
+    for (const hook of CURRENT_HOOKS) {
+      const id = String(hook.id);
+      if (!hooks.has(id)) hooks.set(id, hook);
+    }
+    for (const edit of window._restoredTiming) {
+      if (!edit || !validTiming(edit.start, edit.end)) continue;
+      const hook = hooks.get(String(edit.id));
+      if (!hook) continue;
+      const edits = Array.isArray(edit.caption_edits) ? edit.caption_edits.slice(0, 200) : [];
+      const times = edits.length ? new Set(hook.cues?.map(cue => `${cue.start}:${cue.end}`)) : null;
+      Object.assign(hook, hookTiming(edit.start, edit.end), {
+        crop_x: Number.isFinite(edit.crop_x) ? Math.max(0, Math.min(1, edit.crop_x)) : 0.5,
+        crop_y: Number.isFinite(edit.crop_y) ? Math.max(0, Math.min(1, edit.crop_y)) : 0.5,
+        export_selected: Boolean(edit.export_selected),
+        caption_edits: times ? edits.filter(cue => Number.isFinite(cue?.start) && Number.isFinite(cue.end) &&
+          typeof cue.text === "string" && cue.text.length <= 1000 && !cue.text.includes("\0") &&
+          times.has(`${cue.start}:${cue.end}`)) : [],
+      });
+    }
+  }
   if (!selectedHook()) selectedHookId = CURRENT_HOOKS[0]?.id ?? null;
   autoDetectedFraming = job.result?.recommended_framing || "fit";
   autoDetectedStyle = job.result?.recommended_style || "gold";
@@ -1087,12 +1107,6 @@ function hydrateAnalysis(job, restoreEdits = false) {
   persistStudio();
 }
 async function finishJob(job) {
-  job = { ...jobs.find((existing) => existing.id === job.id), ...job };
-  if (
-    (job.result?.hooks?.length || (job.type === "analyze" && job.status === "completed" && Array.isArray(job.result?.hooks))) &&
-    (selectedAnalysisId !== job.id || !CURRENT_HOOKS.length)
-  )
-    hydrateAnalysis(job);
   if (job.status === "completed") {
     if (job.type === "draft") {
       const preview = document.getElementById("draft-preview"), video = preview.querySelector("video");
@@ -1162,8 +1176,7 @@ async function loadJobs() {
     const previous = jobs.find((job) => job.id === activeJobId);
     if (previous && TERMINAL_JOBS.has(previous.status)) {
       activeJobId = null;
-      showJob(previous);
-      await finishJob(previous);
+      await finishJob(showJob(previous));
     } else
       activeJobId =
         (previous && !TERMINAL_JOBS.has(previous.status)
@@ -1212,10 +1225,10 @@ async function pollJobs() {
         job.type = job.type || known?.type;
         failures = 0;
         document.getElementById("job-retry-btn").hidden = true;
-        showJob(job);
+        const current = showJob(job);
         if (TERMINAL_JOBS.has(job.status)) {
           activeJobId = null;
-          await finishJob(jobs.find((existing) => existing.id === id) || job);
+          await finishJob(current);
           activeJobId =
             jobs.find((other) => !TERMINAL_JOBS.has(other.status))?.id || null;
           persistStudio();
@@ -1257,19 +1270,17 @@ async function cancelJob(id = activeJobId) {
       { method: "POST" },
     );
     job.id = job.id || id;
-    job.type = job.type || jobs.find((existing) => existing.id === id)?.type;
-    rememberJob(job);
     if (id === activeJobId) {
-      showJob(job);
+      const current = showJob(job);
       if (TERMINAL_JOBS.has(job.status)) {
         activeJobId = null;
         pollController?.abort();
-        await finishJob(job);
+        await finishJob(current);
         activeJobId =
           jobs.find((other) => !TERMINAL_JOBS.has(other.status))?.id || null;
         if (activeJobId) pollJobs();
       }
-    }
+    } else rememberJob(job);
     persistStudio();
   } catch (error) {
     appendConsoleLog(

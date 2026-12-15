@@ -22,7 +22,6 @@
   <body class="studio-app">
     <a class="studio-skip" href="#studio-content">Skip to workspace</a>
 
-    <!-- ==================== TOP NAVIGATION BAR ==================== -->
     <header class="studio-header">
       <a class="studio-brand" href="/" aria-label="Hooky Studio home"
         ><span class="studio-logo" aria-hidden="true"></span
@@ -83,7 +82,6 @@
       </div>
     </aside>
 
-    <!-- ==================== MAIN CONTENT ==================== -->
     <main id="studio-content" class="studio-main">
       <div
         id="studio-alert"
@@ -91,7 +89,6 @@
         aria-live="polite"
         class="studio-alert hidden"
       ></div>
-      <!-- ==================== VIEW 1: CLIPPER STUDIO ==================== -->
       <section id="view-studio" class="space-y-6" aria-label="Clip studio">
         <div class="workspace-heading">
           <div>
@@ -151,9 +148,7 @@
           <p id="project-status" role="status" aria-live="polite">Loading projects…</p>
         </div>
 
-        <!-- ==================== TOP COMMAND & CONTROLS TOOLBAR ==================== -->
         <div class="brutal-card p-5 space-y-4 studio-command">
-          <!-- Row 1: Target Video URL + Actions -->
           <div
             class="flex flex-col lg:flex-row items-stretch lg:items-center gap-3"
           >
@@ -174,7 +169,6 @@
             <label class="local-source-button">Choose local video<input id="local-video-file" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.m4v,.webm" /></label>
             <button id="forget-local-source" type="button" onclick="forgetLocalVideo()" hidden>Forget local video</button>
 
-            <!-- Primary Actions -->
             <div
               class="studio-actions flex items-center gap-2 flex-wrap"
             >
@@ -217,11 +211,9 @@
             <p id="topic-help">Detect hooks searches spoken content with Gemini. Leave blank for general hooks.</p>
           </div>
           <p id="source-state" role="status" class="source-state"></p>
-          <!-- Row 2: Intelligent Auto-Recommendation & Override Controls -->
           <div
             class="studio-overrides pt-3 border-t border-white/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
           >
-            <!-- Auto-Tuned Recommendation Pill -->
             <div class="flex items-center gap-2">
               <span class="font-mono text-slate-400 text-[11px]"
                 >Framing & captions:</span
@@ -238,9 +230,7 @@
               </div>
             </div>
 
-            <!-- Manual Framing & Subtitle Style Override Controls -->
             <div class="flex flex-wrap items-center gap-2.5">
-              <!-- Framing Mode Selector -->
               <div
                 class="flex items-center gap-1 bg-[var(--hooky-bg)] p-0.5 border border-white/[0.08] rounded-md font-mono text-[11px]"
               >
@@ -268,7 +258,6 @@
                 </button>
               </div>
 
-              <!-- Subtitle Style Preset Selector -->
               <div
                 class="flex items-center gap-1 bg-[var(--hooky-bg)] p-0.5 border border-white/[0.08] rounded-md font-mono text-[11px]"
               >
@@ -326,7 +315,6 @@
             </div>
           </div>
 
-          <!-- Progress Stepper & Terminal Log Toggle -->
           <div
             id="pipeline-stepper"
             aria-label="Task progress"
@@ -349,7 +337,6 @@
               >
             </div>
 
-            <!-- Stepper Progress Bar -->
             <div class="w-full h-1.5 bg-white/5 rounded-full overflow-hidden">
               <div
                 id="stepper-progress-fill"
@@ -358,7 +345,6 @@
               ></div>
             </div>
 
-            <!-- Console Terminal Toggle -->
             <div
               class="flex items-center justify-between text-[11px] font-mono pt-1 text-slate-400"
             >
@@ -387,7 +373,6 @@
                 Retry status
               </button>
             </div>
-            <!-- Live Console Output Box -->
             <div
               id="live-engine-console"
               role="log"
@@ -411,7 +396,6 @@
           </div>
           <ul id="jobs-list"></ul>
         </details>
-        <!-- ==================== SPLIT WORKBENCH ==================== -->
         <div
           class="studio-workbench grid items-start"
         >
@@ -435,15 +419,12 @@
             </div>
 
             <p id="topic-results-summary" class="topic-summary" role="status" hidden></p>
-            <!-- Hook Cards Scrollable List -->
             <div id="hooks-container" class="space-y-3">
-              <!-- Dynamically populated hook cards -->
             </div>
           </div>
 
           <div class="club-video-wall space-y-4">
             <div class="brutal-card p-5 space-y-4">
-              <!-- Preview Controls Header -->
               <div
                 class="flex items-center justify-between border-b border-white/[0.08] pb-3"
               >
@@ -459,7 +440,6 @@
                   </span>
                 </div>
 
-                <!-- Switcher: YouTube Source vs Vertical Canvas -->
                 <div
                   class="flex items-center gap-1 bg-[var(--hooky-bg)] p-1 border border-white/[0.08] rounded-md text-xs font-mono"
                 >
@@ -482,7 +462,6 @@
                 </div>
               </div>
 
-              <!-- Sub-View A: Embedded YouTube Player -->
               <div
                 id="preview-player-container"
                 class="aspect-[16/9] w-full bg-black border border-white/[0.08] rounded-lg relative overflow-hidden flex items-center justify-center"
@@ -514,7 +493,6 @@
                 ></iframe>
               </div>
 
-              <!-- Sub-View B: Interactive 9:16 Vertical Video Canvas Simulator -->
               <div
                 id="preview-canvas-container"
                 class="hidden aspect-[16/9] w-full bg-[var(--hooky-bg)] border border-white/[0.08] rounded-lg relative overflow-hidden flex items-center justify-center"
@@ -528,7 +506,6 @@
                   allowfullscreen
                 ></iframe>
 
-                <!-- 9:16 Vertical Cut Wireframe Indicator -->
                 <div
                   id="crop-box"
                   class="absolute inset-y-0 w-[42%] border border-[var(--hooky-accent)]/70 pointer-events-none z-10"
@@ -578,7 +555,6 @@
                 <button type="button" onclick="this.parentElement.querySelector('video').pause(); this.parentElement.hidden=true">Close preview</button>
               </div>
               <button id="draft-render-btn" type="button" onclick="renderDraftPreview()" disabled>Render 10-second draft</button>
-              <!-- Caption editor -->
               <div
                 id="caption-editor"
                 class="p-3.5 bg-[var(--hooky-bg)] border border-white/[0.08] rounded-lg space-y-2"
@@ -604,7 +580,6 @@
                   id="dialogue-lines-box"
                   class="caption-phrases"
                 >
-                  <!-- Dialogue cues populated here -->
                 </div>
               </div>
 
@@ -632,7 +607,6 @@
                 </button>
                 <p id="timing-error" role="alert"></p>
               </div>
-              <!-- Fine-Tune Timing Nudge Bar -->
               <div
                 class="p-2.5 bg-[var(--hooky-bg)] border border-white/[0.08] rounded-lg flex items-center justify-between text-xs"
               >
@@ -672,7 +646,6 @@
         </div>
       </section>
 
-      <!-- ==================== VIEW 2: SETTINGS (.ENV EDITOR) ==================== -->
       <section id="view-settings" class="hidden space-y-6">
         <div class="brutal-card p-6 space-y-6">
           <div
@@ -711,7 +684,6 @@
               Discard edits and reload
             </button>
           </div>
-          <!-- Settings Tabs: Visual Form vs Raw Editor -->
           <div
             class="flex items-center gap-2 border-b border-white/[0.08] pb-3 text-xs font-mono"
           >
@@ -733,12 +705,10 @@
             </button>
           </div>
 
-          <!-- Sub-View 1: Visual Form -->
           <div
             id="env-form-view"
             class="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs font-mono"
           >
-            <!-- Gemini API Key -->
             <div class="space-y-1.5 md:col-span-2">
               <label
                 for="env-gemini-key"
@@ -766,7 +736,6 @@
               </p>
             </div>
 
-            <!-- Gemini Primary Model -->
             <div class="space-y-1.5">
               <label
                 for="env-gemini-model"
@@ -790,7 +759,6 @@
               </select>
             </div>
 
-            <!-- Default Subtitle Style -->
             <div class="space-y-1.5">
               <label
                 for="env-sub-style"
@@ -811,7 +779,6 @@
               </select>
             </div>
 
-            <!-- Fallback Models Chain -->
             <div class="space-y-1.5 md:col-span-2">
               <label
                 for="env-gemini-fallbacks"
@@ -829,7 +796,6 @@
               </p>
             </div>
 
-            <!-- Auto Clip Density -->
             <div class="space-y-1.5">
               <label
                 for="env-density-minutes"
@@ -849,7 +815,6 @@
               </p>
             </div>
 
-            <!-- Hardware Threads -->
             <div class="space-y-1.5">
               <label
                 for="env-ffmpeg-threads"
@@ -870,7 +835,6 @@
             </div>
           </div>
 
-          <!-- Sub-View 2: Raw .env Code Editor -->
           <div id="env-raw-view" class="hidden space-y-3">
             <textarea
               id="env-raw-textarea"
@@ -892,7 +856,6 @@
         </div>
       </section>
 
-      <!-- ==================== VIEW 3: CHANNEL RADAR ==================== -->
       <section id="view-radar" class="hidden space-y-6">
         <div class="brutal-card p-6 space-y-6">
           <div
@@ -974,14 +937,12 @@
                 id="channels-table-body"
                 class="divide-y divide-white/[0.06]"
               >
-                <!-- Dynamically populated -->
               </tbody>
             </table>
           </div>
         </div>
       </section>
 
-      <!-- ==================== VIEW 4: OUTPUT GALLERY ==================== -->
       <section id="view-gallery" class="hidden space-y-6">
         <div class="brutal-card p-6 space-y-6">
           <div class="flex items-center justify-between">
@@ -1022,7 +983,6 @@
               Retry gallery
             </button>
           </div>
-          <!-- Video Player Modal / Active Video Card -->
           <div
             id="active-video-player-box"
             class="hidden p-5 bg-[var(--hooky-bg)] border border-white/10 rounded-xl space-y-3"
@@ -1056,13 +1016,11 @@
 
           <div id="outputs-container" class="space-y-6">
             <div id="outputs-grid" class="space-y-6">
-              <!-- Dynamically populated foldered collections -->
             </div>
           </div>
         </div>
       </section>
 
-      <!-- ==================== VIEW 5: SYSTEM DOCTOR ==================== -->
       <section id="view-doctor" class="hidden space-y-6">
         <div class="brutal-card p-6 space-y-6">
           <div>
@@ -1092,7 +1050,6 @@
             id="doctor-checks-container"
             class="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono"
           >
-            <!-- Dynamically loaded checks -->
           </div>
         </div>
       </section>

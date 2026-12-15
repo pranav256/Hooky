@@ -57,6 +57,9 @@ def _preflight(*, needs_download: bool = False,
         failures.append(f"google-genai is missing; run {launcher}")
     if not os.environ.get("GEMINI_API_KEY", GEMINI_API_KEY).strip():
         failures.append("GEMINI_API_KEY is missing; set it in .env")
+    if not needs_download:
+        needs_download = any(entry.get("url", "").lower().startswith(("http://", "https://"))
+                             for entry in entries)
     if needs_download and importlib.util.find_spec("yt_dlp") is None:
         failures.append(f"yt-dlp is missing for URL downloads; run {launcher}")
     output_parent = OUTPUT_DIR if OUTPUT_DIR.exists() else OUTPUT_DIR.parent
@@ -129,11 +132,7 @@ def _process_links_file() -> int:
     _, done_before, clips_before = _link_file_stats()
     failures_before = load_failures(LINKS_FILE)
     entries = parse_links_file(LINKS_FILE)
-    needs_download = any(
-        entry.get("url", "").lower().startswith(("http://", "https://"))
-        for entry in entries
-    )
-    preflight = _preflight(needs_download=needs_download, entries=entries)
+    preflight = _preflight(entries=entries)
     if preflight:
         return preflight
     result = _pipeline(["--links", "--no-post"])
@@ -605,11 +604,7 @@ def _retry(args: Sequence[str]) -> int:
 
     entries = [entry for entry in parse_links_file(LINKS_FILE)
                if str(entry["line_no"]) in failures]
-    needs_download = any(
-        entry.get("url", "").lower().startswith(("http://", "https://"))
-        for entry in entries
-    )
-    preflight = _preflight(needs_download=needs_download, entries=entries)
+    preflight = _preflight(entries=entries)
     if preflight:
         return preflight
     print(f"[hooky] Retrying {len(failures)} failed source(s)...")

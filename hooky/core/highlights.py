@@ -22,11 +22,13 @@ import re
 import subprocess
 import sys
 import tempfile
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 from ..config import ANALYSIS_MAX_FRAMES, AUTO_CLIP_MODE, GEMINI_SELECTION_CHUNK_CHARS
 from .checkpoints import digest, file_revision, load_checkpoint, save_checkpoint
 from .lowspec import lowspec_input_args
+from .source_text import CueIndex
 from .utils import clamp, format_timestamp, get_duration, safe_duration_clamp
 
 
@@ -48,7 +50,6 @@ AUTO_MAX_LEN = 75        # auto mode maximum clip length (s; <90 Reels cap)
 # --- boundary snapping --------------------------------------------------------
 SNAP_SEARCH = 6.0        # max seconds a boundary may slide to find a pause
 SNAP_MIN_GAP = 0.45      # silence (s) that counts as a full break (ends)
-SNAP_START_GAP = 0.30    # smaller threshold for starts: breath gaps count too
 SENTENCE_END = tuple(".!?…")   # word-final punctuation that ends a sentence
 
 
@@ -296,74 +297,43 @@ def _parse_clips(text: str, duration: float, clip_min: int = 1,
 
 # --- speech-aware boundary snapping -------------------------------------------
 
-def _speech_breaks(words: list[dict]) -> list[tuple[float, float]]:
-    """Midpoints of every speech pause >= SNAP_MIN_GAP, as (gap_start, gap_end).
+class _Speech(CueIndex):
+    """Index pauses once for all proposed cuts. Preserve input order for word fallbacks."""
 
-    `words` is the global whisper word list [{"start","end","word"}]. Pauses
-    (and the quiet bookends 0 / duration) are the natural cut points of speech.
-    """
-    breaks: list[tuple[float, float]] = [(0.0, 0.0)]
-    ordered = sorted(words, key=lambda w: w["start"])
-    prev = None
-    for w in ordered:
-        if prev is not None:
-            gap_start = prev["end"]
-            gap_end = w["start"]
-            if gap_end - gap_start >= SNAP_MIN_GAP:
-                breaks.append((gap_start, gap_end))
-        prev = w
-    if prev is not None:
-        breaks.append((prev["end"], prev["end"]))
-    return breaks
+    def __init__(self, words: list[dict]):
+        super().__init__(words)
+        ordered = words if self.ordered else sorted(words, key=lambda w: w["start"])
+        self.resumes = []
+        pauses = [0.0, ordered[-1]["end"]]
+        for previous, word in zip(ordered, ordered[1:]):
+            if word["start"] - previous["end"] >= SNAP_MIN_GAP:
+                pauses.append(previous["end"])
+                self.resumes.append(word["start"])
+        self.pauses = sorted(pauses)
 
+    def start(self, t: float, lo: float, hi: float) -> float:
+        resumes = self.resumes[bisect_left(self.resumes, lo):bisect_right(self.resumes, hi)]
+        if resumes:
+            return min(resumes, key=lambda at: abs(at - t)) + 0.02
+        if self.ordered:
+            i = bisect_left(self.starts, lo)
+            return self.starts[i] if i < len(self.starts) and self.starts[i] <= hi else t
+        return next((at for at in self.starts if lo <= at <= hi), t)
 
-def _snap_start(t: float, words: list[dict], lo: float, hi: float) -> float:
-    """Slide a clip start (within [lo, hi]) onto the start of a spoken thought.
-
-    Prefers, in order: the closest word after a pause/breath gap inside the
-    search window; the exact start of the first word in the window; otherwise
-    t unchanged. Dense narration without real pauses still gets clean starts
-    because the fallback lands exactly on a word onset.
-    """
-    window = [w for w in words if lo <= w["start"] <= hi]
-    if not window:
-        return t
-    breaks = [(g0, g1) for g0, g1 in _speech_breaks(words)
-              if g1 - g0 >= SNAP_START_GAP and lo <= g1 <= hi]
-    if breaks:
-        # the pause whose end is closest to where Gemini wanted to start
-        _, gap_end = min(breaks, key=lambda g: abs(g[1] - t))
-        return gap_end + 0.02       # start speaking right after the pause
-    # no pause in range: start of the first word, at least not mid-word
-    first = window[0]
-    return max(lo, first["start"])
-
-
-def _snap_end(t: float, words: list[dict], lo: float, hi: float) -> float:
-    """Slide a clip end (within [lo, hi]) onto the end of a finished sentence.
-
-    Prefers, in order: a word ending with sentence punctuation followed by a
-    pause; the end of the last word in the window; otherwise t unchanged.
-    """
-    window = [w for w in words if lo <= w["end"] <= hi]
-    if not window:
-        return t
-    breaks = _speech_breaks(words)
-    # last sentence-final word that is followed by a pause
-    best = None
-    for w in window:
-        if _bare(w["word"]).endswith(SENTENCE_END):
-            for gap_start, gap_end in breaks:
-                if abs(gap_start - w["end"]) < 0.6:
-                    best = w["end"] + 0.25
-                    break
-    if best is not None:
-        return min(hi, best)
-    return min(hi, max(lo, window[-1]["end"] + 0.25))
-
-
-def _bare(word: str) -> str:
-    return (word or "").strip().strip("\"'\u201c\u201d\u2018\u2019()[]")
+    def end(self, t: float, lo: float, hi: float) -> float:
+        if self.ordered:
+            window = self.cues[bisect_left(self.ends, lo):bisect_right(self.ends, hi)]
+        else:
+            window = [w for w in self.cues if lo <= w["end"] <= hi]
+        if not window:
+            return t
+        for word in reversed(window):
+            if (word["word"] or "").strip().strip("\"'“”‘’()[]").endswith(SENTENCE_END):
+                at = word["end"]
+                i = bisect_left(self.pauses, at)
+                if any(abs(p - at) < 0.6 for p in self.pauses[max(0, i - 1):i + 1]):
+                    return min(hi, at + 0.25)
+        return min(hi, window[-1]["end"] + 0.25)
 
 
 def snap_clip_boundaries(clips: list[dict], words: list[dict] | None,
@@ -377,17 +347,18 @@ def snap_clip_boundaries(clips: list[dict], words: list[dict] | None,
     """
     if not words or not clips:
         return clips
+    speech = _Speech(words)
     out = []
     for clip in clips:
         start, end = clip["start"], clip["end"]
         lo = max(0.0, start - SNAP_SEARCH)
         hi = start + SNAP_SEARCH
-        new_start = _snap_start(start, words, lo, hi)
+        new_start = speech.start(start, lo, hi)
 
         # end must keep the clip inside [clip_min, clip_max] and after start
         end_lo = max(new_start + min(clip_min, 5.0), end - SNAP_SEARCH)
         end_hi = end + SNAP_SEARCH
-        new_end = _snap_end(end, words, end_lo, end_hi)
+        new_end = speech.end(end, end_lo, end_hi)
         if new_end - new_start < min(clip_min, 5.0):
             # snapping would mangle the length — keep the original window
             new_start, new_end = start, end
@@ -450,6 +421,15 @@ def _ask_json(prompt: str, cache_dir: Path | None, parts=None,
     return data
 
 
+def _candidate_evidence(candidates: list[dict], transcript: list[dict], budget: int) -> list[dict]:
+    cues = CueIndex(transcript)
+    evidence = []
+    for i, clip in enumerate(candidates):
+        text = " ".join(str(c["text"]) for c in cues.overlapping(clip["start"], clip["end"]))
+        evidence.append({"index": i, **clip, "spoken": text[:budget]})
+    return evidence
+
+
 def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
                           n_clips: int, clip_min: int, clip_max: int,
                           context: dict | None, cache_dir: Path | None,
@@ -483,12 +463,7 @@ def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
     candidates = list(unique.values())
     if not candidates:
         raise ValueError("No complete moments found in transcript; nothing will be queued")
-    # Retain spoken evidence with each candidate for the global ranking pass.
-    evidence = []
-    for i, clip in enumerate(candidates):
-        text = " ".join(str(c["text"]) for c in transcript
-                        if c["start"] < clip["end"] and c["end"] > clip["start"])
-        evidence.append({"index": i, **clip, "spoken": text[:1800]})
+    evidence = _candidate_evidence(candidates, transcript, 1800)
     count_instruction = (
         f"Select only the worthwhile candidates, at most {n_clips}, for standalone Instagram clips. "
         "Decide the count from content quality, not video duration. It may be 3, 10, or another "

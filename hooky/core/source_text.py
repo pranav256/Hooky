@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 _TIME_RE = re.compile(
@@ -14,6 +15,21 @@ _TIME_RE = re.compile(
     r"(?P<b>\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)")
 _TAG_RE = re.compile(r"<[^>]+>")
 _WORD_RE = re.compile(r"\S+")
+
+
+class CueIndex:
+    """Look up repeated time windows without reordering overlapping or edited cues."""
+
+    def __init__(self, cues: list[dict]):
+        self.cues = cues
+        self.starts = [cue["start"] for cue in cues]
+        self.ends = [cue["end"] for cue in cues]
+        self.ordered = self.starts == sorted(self.starts) and self.ends == sorted(self.ends)
+
+    def overlapping(self, start: float, end: float) -> list[dict]:
+        if self.ordered:
+            return self.cues[bisect_right(self.ends, start):bisect_left(self.starts, end)]
+        return [cue for cue in self.cues if cue["start"] < end and cue["end"] > start]
 
 
 def _seconds(value: str) -> float:

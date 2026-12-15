@@ -1,9 +1,6 @@
 /* Hooky Studio shell and material. Engine-generated utility classes live in studio-tailwind.css. */
 [hidden] { display: none !important; }
 :root {
-  --paper: var(--hooky-bg);
-  --panel: var(--hooky-panel);
-  --cream: var(--hooky-raised);
   --ink: var(--hooky-text);
   --acid: var(--hooky-accent);
   --red: var(--hooky-danger);

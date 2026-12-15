@@ -63,12 +63,13 @@ def test_snap_start_lands_after_pause() -> None:
         {"start": 16.0, "end": 18.0, "word": "thought"},
         {"start": 18.0, "end": 20.0, "word": "here."},
     ]
-    from hooky.core.highlights import _snap_start
+    from hooky.core.highlights import _Speech
+    speech = _Speech(words)
     # Gemini wanted 13.0 (mid-pause): snapped start should begin the next word
-    t = _snap_start(13.0, words, 7.0, 19.0)
+    t = speech.start(13.0, 7.0, 19.0)
     assert 14.0 <= t <= 14.05, f"start not on speech edge: {t}"
     # Gemini wanted 15.5 (mid-word/thought): nearest pause-start word begins it
-    t2 = _snap_start(15.5, words, 9.0, 19.5)
+    t2 = speech.start(15.5, 9.0, 19.5)
     assert t2 <= 15.5, f"start must not move later than requested: {t2}"
 
 
@@ -82,9 +83,9 @@ def test_snap_end_lands_on_sentence() -> None:
         # pause 16.0-18.0
         {"start": 18.0, "end": 20.0, "word": "trailing"},
     ]
-    from hooky.core.highlights import _snap_end
+    from hooky.core.highlights import _Speech
     # Gemini wanted 14.5 (mid-phrase): should extend to end of "idea." + beat
-    t = _snap_end(14.5, words, 11.5, 17.0)
+    t = _Speech(words).end(14.5, 11.5, 17.0)
     assert 15.8 <= t <= 17.0, f"end should land on 'idea.' + 0.25, got {t}"
 
 

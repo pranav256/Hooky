@@ -498,23 +498,14 @@ async def prepare_source(url: str, cache_dir: Path, job: dict, log=print) -> tup
             log(f"[whisper] Transcribing audio with faster-whisper (model: {os.environ.get('WHISPER_MODEL', 'tiny')})...")
             from hooky.core.subtitles import transcribe
             words = await asyncio.to_thread(transcribe, audio_path, language=language)
-            curr = []
-            for w in words:
-                curr.append(w)
-                t = str(w.get("word", "")).strip()
-                if (t and t[-1] in ".!?") or len(curr) >= 8:
+            first = 0
+            for stop, word in enumerate(words, 1):
+                if stop == len(words) or stop - first == 8 or word["word"].rstrip().endswith((".", "!", "?")):
                     cues.append({
-                        "start": curr[0]["start"],
-                        "end": curr[-1]["end"],
-                        "text": " ".join(x["word"] for x in curr)
+                        "start": words[first]["start"], "end": word["end"],
+                        "text": " ".join(w["word"] for w in words[first:stop]),
                     })
-                    curr = []
-            if curr:
-                cues.append({
-                    "start": curr[0]["start"],
-                    "end": curr[-1]["end"],
-                    "text": " ".join(x["word"] for x in curr)
-                })
+                    first = stop
             log(f"[whisper] Generated {len(cues)} speech cues from faster-whisper.")
         else:
             log("[captions] Warning: Audio stream probe failed; proceeding with heuristic analysis")
