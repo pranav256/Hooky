@@ -17,7 +17,7 @@ Save corrected captions as portable SRT in Studio and Android. Keep the current 
 - [x] Explain the action and timing behavior in the website and application guides.
 - [x] Pass affected tests, debug build gates and the paired browser workflow.
 - [x] Verify native save and cancellation on the disposable emulator, including picker recreation.
-- [ ] Create signed commits and linked review PRs. Leave merging to the owner.
+- [x] Create signed commits and linked review PRs. Leave merging to the owner.
 
 The acceptance example selects source time 12.500 to 20.125 seconds. A corrected cue from 10 to 13 seconds becomes 0 to 0.500 seconds. A cue from 15.125 to 22 seconds becomes 2.625 to 7.625 seconds. A cue starting at 22 seconds is excluded. Preserve café, an emoji, Chinese characters, line breaks and the gap. Number cues from one, emit UTF-8 SRT and do not mutate the source cues.
 
@@ -40,6 +40,10 @@ These checks used isolated synthetic data. Live AI, the reported YouTube downloa
 Milestones 2 through 6 remain proposed implementation work under the owner's product brief. Take them in order unless a verified failure blocks the current workflow. Scheduling, team accounts, dubbing and B-roll need separate validated use cases and provider budgets before implementation.
 
 ## Delivery
+
+The milestone review PRs are [engine and Studio #2](https://github.com/pranav256/Hooky/pull/2), [Android #1](https://github.com/pranav256/hooky-android/pull/1) and [website #2](https://github.com/pranav256/hooky-website/pull/2). All are open for owner review. Hosted checks were pending at creation, with optional paired jobs skipped until compatible revision inputs are supplied.
+
+These PRs include earlier approved immersive UI, cover and recovery changes carried in the working trees. Android includes the existing offline speech dependency and version-5 storage migration. The SRT addition itself adds no dependency or schema change. Final merging and any public release remain separate.
 
 Keep commits scoped to each independent repository. Use the required agent signing key and verify every new commit before pushing. Include prior approved work only when its files and checks have been reviewed. Record compatible engine and website revisions in the PRs. Paired browser jobs may be skipped without explicit revision inputs, so report that gap.
 
