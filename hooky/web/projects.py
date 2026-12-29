@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from hooky.core.source_text import apply_caption_edits, validate_caption_edits
+from hooky.core.source_text import apply_caption_edits, validate_caption_edits, validate_caption_track
 from hooky.core.subtitles import STYLES
 from hooky.core.utils import format_timestamp, validate_video_url
 from hooky.web.jobs import atomic_json, _redirected
@@ -75,12 +75,15 @@ def validate_project(data: dict) -> dict:
             raise ValueError("Each moment can contain at most 200 caption phrases.")
         cues = validate_caption_edits(raw_cues)
         edits = validate_caption_edits(raw.get("caption_edits", []))
-        apply_caption_edits(cues, edits)
+        track = validate_caption_track(raw["caption_track"]) if "caption_track" in raw else None
+        apply_caption_edits(cues, edits, track)
         hook = {"id": hook_id, "start": start, "end": end,
                 "start_fmt": format_timestamp(start), "end_fmt": format_timestamp(end),
                 "duration": f"{end - start:.1f}s", "cues": cues, "caption_edits": edits,
                 "dialogue": [{"time": format_timestamp(c["start"]), "text": c["text"]} for c in cues],
                 "words": (cues[0]["text"].split() if cues else [])[:8]}
+        if track is not None:
+            hook["caption_track"] = track
         for key, limit in {"title": 100, "category": 100, "hook_quote": 1000, "reason": 400, "selection_method": 100}.items():
             hook[key] = _text(raw, key, limit)
         for key in ("crop_x", "crop_y"):
@@ -109,6 +112,13 @@ def validate_project(data: dict) -> dict:
             if type(value) not in {int, float} or not math.isfinite(value) or not 0 < value <= 32768:
                 raise ValueError("Invalid source dimensions.")
             snapshot[key] = value
+    duration = studio.get("source_duration")
+    if duration is not None:
+        if type(duration) not in {int, float} or not math.isfinite(duration) or duration <= 0:
+            raise ValueError("Invalid source duration.")
+        if any(cue["end"] > duration for hook in hooks for cue in hook.get("caption_track", {}).get("cues", [])):
+            raise ValueError("Caption end exceeds the source duration. Adjust its timing.")
+        snapshot["source_duration"] = duration
     return {"name": name, "studio": snapshot}
 
 

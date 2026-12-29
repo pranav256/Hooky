@@ -1,24 +1,24 @@
 /* Generated from brand.json by scripts/brand-assets.cjs. */
 :root {
-  color-scheme: light;
-  --hooky-bg: #eff1e5;
-  --hooky-panel: #fffef3;
-  --hooky-raised: #dfe3d3;
-  --hooky-text: #222699;
-  --hooky-muted: #454a7d;
-  --hooky-line: #6a70ac;
-  --hooky-accent: #232bc8;
-  --hooky-on-accent: #fffef1;
-  --hooky-success: #23532f;
-  --hooky-danger: #a52227;
+  color-scheme: dark;
+  --hooky-bg: #150d14;
+  --hooky-panel: #231a21;
+  --hooky-raised: #392831;
+  --hooky-text: #fff7ed;
+  --hooky-muted: #d4c4c8;
+  --hooky-line: #846f78;
+  --hooky-accent: #ffb48b;
+  --hooky-on-accent: #26100a;
+  --hooky-success: #bde7ba;
+  --hooky-danger: #ffb5b7;
   --hooky-deep: var(--hooky-bg);
   --hooky-secondary: var(--hooky-muted);
   --hooky-violet: var(--hooky-muted);
-  --hooky-radius: .125rem;
+  --hooky-radius: 1rem;
   --hooky-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --hooky-display: "Arial Black", "Arial", sans-serif;
   --hooky-mono: ui-monospace, Consolas, monospace;
-  --hooky-shadow: 3px 4px 0 color-mix(in srgb, var(--hooky-text) 20%, transparent);
+  --hooky-shadow: 0 14px 44px rgb(15 6 12 / 12%);
   --bg-deep: var(--hooky-deep); --bg-page: var(--hooky-bg);
   --card: var(--hooky-panel); --raised: var(--hooky-raised); --raised-hover: var(--hooky-raised);
   --hairline: var(--hooky-line); --hairline-hover: var(--hooky-text);
@@ -26,31 +26,17 @@
   --accent: var(--hooky-accent); --accent-dim: color-mix(in srgb, var(--hooky-accent) 8%, transparent);
   --danger: var(--hooky-danger); --font-sans: var(--hooky-sans); --font-mono: var(--hooky-mono);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { color-scheme: dark;
-  --hooky-bg: #232bc8;
-  --hooky-panel: #171d94;
-  --hooky-raised: #121667;
-  --hooky-text: #fffef1;
-  --hooky-muted: #d1d6ff;
-  --hooky-line: #9298ff;
-  --hooky-accent: #dfff26;
-  --hooky-on-accent: #171d0c;
-  --hooky-success: #c4f6a5;
-  --hooky-danger: #ffd0d0;
-  }
-}
-:root[data-theme="dark"] { color-scheme: dark;
-  --hooky-bg: #232bc8;
-  --hooky-panel: #171d94;
-  --hooky-raised: #121667;
-  --hooky-text: #fffef1;
-  --hooky-muted: #d1d6ff;
-  --hooky-line: #9298ff;
-  --hooky-accent: #dfff26;
-  --hooky-on-accent: #171d0c;
-  --hooky-success: #c4f6a5;
-  --hooky-danger: #ffd0d0;
+:root[data-theme="light"] { color-scheme: light;
+  --hooky-bg: #fff9f6;
+  --hooky-panel: #ffffff;
+  --hooky-raised: #ffe6d7;
+  --hooky-text: #241719;
+  --hooky-muted: #684e50;
+  --hooky-line: #b09790;
+  --hooky-accent: #9a3b17;
+  --hooky-on-accent: #fff7ed;
+  --hooky-success: #225738;
+  --hooky-danger: #a0202b;
 }
 .appearance-control { display: inline-flex; align-items: center; gap: .5rem; font: .75rem var(--hooky-mono); color: var(--hooky-muted); }
 .appearance-control select { min-height: 44px; max-width: 7rem; padding: .5rem; border: 1px solid var(--hooky-line); border-radius: var(--hooky-radius); background: var(--hooky-panel); color: var(--hooky-text); cursor: pointer; }

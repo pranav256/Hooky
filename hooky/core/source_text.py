@@ -165,13 +165,63 @@ def validate_caption_edits(value: object) -> list[dict]:
     return edits
 
 
-def apply_caption_edits(captions: list[dict], edits: list[dict]) -> list[dict]:
+def validate_caption_track(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("Caption track needs its original source and edited captions.")
+    source = validate_caption_edits(value.get("source"))
+    cues = validate_caption_edits(value.get("cues"))
+    if not source or not cues:
+        raise ValueError("Caption track must contain original and edited captions.")
+    return {"source": source, "cues": cues}
+
+
+def apply_caption_edits(captions: list[dict], edits: list[dict], track: dict | None = None) -> list[dict]:
+    if track is not None:
+        track = validate_caption_track(track)
+        original = {(cue["start"], cue["end"], cue["text"].strip()) for cue in captions}
+        if edits or any((cue["start"], cue["end"], cue["text"]) not in original for cue in track["source"]):
+            raise ValueError("A caption edit no longer matches this source. Analyze it again before exporting.")
+        return sorted(track["cues"], key=lambda cue: (cue["start"], cue["end"]))
     replacements = {(edit["start"], edit["end"]): edit["text"]
                     for edit in validate_caption_edits(edits)}
     if not replacements.keys() <= {(cue["start"], cue["end"]) for cue in captions}:
         raise ValueError("A caption edit no longer matches this source. Analyze it again before exporting.")
     return [{**cue, "text": replacements.get((cue["start"], cue["end"]), cue["text"])}
             for cue in captions]
+
+
+def caption_srt(captions: list[dict], start: float, end: float,
+                edits: list[dict] | None = None, track: dict | None = None) -> str:
+    """Export validated captions on the selected clip's own timeline."""
+    if (type(start) not in {int, float} or type(end) not in {int, float}
+            or not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end):
+        raise ValueError("Choose a valid clip start and end before saving captions.")
+    cues = validate_caption_edits(captions)
+    if edits is not None or track is not None:
+        cues = apply_caption_edits(cues, edits or [], track)
+
+    def timestamp(milliseconds: int) -> str:
+        seconds, millis = divmod(milliseconds, 1000)
+        minutes, seconds = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
+
+    blocks = []
+    for cue in sorted(cues, key=lambda cue: (cue["start"], cue["end"])):
+        if cue["end"] <= start or cue["start"] >= end:
+            continue
+        try:
+            first = math.floor((max(start, cue["start"]) - start) * 1000 + 0.5)
+            last = math.floor((min(end, cue["end"]) - start) * 1000 + 0.5)
+        except (OverflowError, ValueError):
+            raise ValueError("Caption timestamps are too large to export.") from None
+        if last <= first:
+            continue
+        text = "\r\n".join(line.strip() for line in cue["text"].splitlines() if line.strip())
+        blocks.append(f"{len(blocks) + 1}\r\n{timestamp(first)} --> {timestamp(last)}\r\n{text}\r\n\r\n")
+    if not blocks:
+        raise ValueError("This clip has no captions to save.")
+    return "".join(blocks)
 
 
 def _language_patterns() -> list[str]:

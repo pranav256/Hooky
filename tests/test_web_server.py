@@ -748,6 +748,29 @@ def project_payload():
     }}
 
 
+def test_caption_track_round_trips_projects_and_render_requests(project_payload):
+    hook = project_payload["studio"]["hooks"][0]
+    hook["caption_edits"] = []
+    track = {"source": hook["cues"], "cues": [
+        {"start": 1.25, "end": 2, "text": "Split café"},
+        {"start": 2, "end": 4.5, "text": "你好"}]}
+    hook["caption_track"] = track
+    project_payload["studio"]["source_duration"] = 20
+    created = client.post("/api/projects", json=project_payload)
+    assert created.status_code == 200
+    reopened = client.get("/api/projects/" + created.json()["id"]).json()
+    assert reopened["studio"]["hooks"][0]["caption_track"] == track
+    assert reopened["studio"]["source_duration"] == 20
+    rendered = client.post("/api/jobs/render_clip", json={"url": "https://example.com/video",
+        "start": 1.5, "end": 12.5, "caption_track": track})
+    assert rendered.status_code == 200
+    assert server._job_manager().jobs[rendered.json()["job_id"]]["request"]["caption_track"] == track
+    hook["caption_track"] = {**track, "source": [{**hook["cues"][0], "text": "Stale"}]}
+    assert client.post("/api/projects", json=project_payload).status_code == 400
+    hook["caption_track"] = {**track, "cues": [{"start": 19, "end": 21, "text": "Outside"}]}
+    assert client.post("/api/projects", json=project_payload).status_code == 400
+
+
 def test_projects_survive_history_cleanup_and_server_reopen(project_payload, monkeypatch):
     created = client.post("/api/projects", json=project_payload)
     assert created.status_code == 200
@@ -834,3 +857,32 @@ def test_concurrent_project_updates_allow_only_one_writer(project_payload):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: save(), range(2)))
     assert sorted(map(str, results)) == ["2", "conflict"]
+
+
+def test_cover_uses_only_finished_outputs_and_validates_options(monkeypatch):
+    from hooky.web import covers
+
+    root = server.PROJECT_ROOT / "old-output"
+    root.mkdir()
+    for name in ("sample.mp4", "sample.tmp.mp4", "snippet_source.mp4"):
+        (root / name).write_bytes(b"video" * 400)
+    server._job_manager().jobs["old"] = {"id": "old", "output_root": str(root)}
+    render = Mock(return_value=b"png bytes")
+    monkeypatch.setattr(covers, "render_cover", render)
+    params = {"path": "sample.mp4", "time": 1.5, "title": "A new angle", "style": "script", "x": 35}
+    assert TestClient(app).get("/api/cover", params=params).status_code == 401
+    assert client.get("/api/cover", params=params).status_code == 404
+    params["job_id"] = "old"
+    for field, value in [("style", "unknown"), ("x", 101), ("time", -1), ("time", "nan"), ("title", "a" * 39)]:
+        assert client.get("/api/cover", params={**params, field: value}).status_code == 422
+    for path in ("sample.tmp.mp4", "snippet_source.mp4", "../old-output/sample.mp4"):
+        assert client.get("/api/cover", params={**params, "path": path}).status_code == 404
+    render.assert_not_called()
+    result = client.get("/api/cover", params=params)
+    assert result.status_code == 200 and result.content == b"png bytes"
+    assert result.headers["content-type"] == "image/png"
+    assert result.headers["cache-control"] == "no-store"
+    render.assert_called_once_with(root / "sample.mp4", 1.5, "A new angle", "script", 35)
+    render.side_effect = RuntimeError("private tool error")
+    result = client.get("/api/cover", params=params)
+    assert result.status_code == 422 and "private" not in result.text

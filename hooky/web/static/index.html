@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hooky Studio — The good parts.</title>
+    <title>Hooky Studio | Clips and covers</title>
 
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
@@ -12,7 +12,9 @@
     <link rel="stylesheet" href="/static/studio-tailwind.css" />
     <link rel="stylesheet" href="/static/studio.css" />
     <script defer src="/static/lucide.min.js"></script>
+    <script defer src="/static/caption-tools.js"></script>
     <script defer src="/static/studio.js"></script>
+    <script defer src="/static/covers.js"></script>
     <script defer src="/static/projects.js"></script>
 
     <script>
@@ -24,8 +26,8 @@
 
     <header class="studio-header">
       <a class="studio-brand" href="/" aria-label="Hooky Studio home"
-        ><span class="studio-logo" aria-hidden="true"></span
-        ><span class="studio-brand-label">studio</span></a
+        ><span class="studio-logo" aria-hidden="true"></span>
+        <span class="studio-brand-label">Studio</span></a
       >
       <div class="studio-breadcrumb">
         <span>Workspace</span><span>/</span
@@ -92,12 +94,10 @@
       <section id="view-studio" class="space-y-6" aria-label="Clip studio">
         <div class="workspace-heading">
           <div>
-            <h1>THIS IS<br /><span>THE BIT.</span></h1>
-            <p>One video. A roll of good moments. Make the cut yours.</p>
+            <span class="workspace-format">Clip studio / 9:16</span>
+            <h1>One take. <em>Your cuts.</em></h1>
           </div>
-          <span class="workspace-format"
-            ><i data-lucide="scan-line"></i>9:16 / VERTICAL VIDEO</span
-          >
+          <p>Turn a long video into captioned clips. Pick a moment, adjust the framing and design its cover.</p>
         </div>
         <div id="first-run" class="first-run">
           <span>First clip</span
@@ -125,30 +125,9 @@
           </button>
         </div>
 
-        <div class="project-panel brutal-card" role="region" aria-labelledby="projects-heading">
-          <h2 id="projects-heading">Projects</h2>
-          <p id="projects-help">Saved on this computer. Reopen moments and edits anytime.</p>
-          <div class="project-row">
-            <div class="project-field">
-              <label for="project-name">Project name</label>
-              <input id="project-name" maxlength="100" placeholder="For example: Founder interview" aria-describedby="project-status" oninput="this.removeAttribute('aria-invalid'); projectMessage = ''; persistStudio()" />
-            </div>
-            <button id="project-save" onclick="saveProject()">Save project</button>
-            <button id="project-copy" onclick="saveProject(true)">Save as new</button>
-          </div>
-          <div class="project-row">
-            <div class="project-field">
-              <label for="project-list">Saved projects</label>
-              <select id="project-list" onchange="updateProjectControls()" aria-describedby="project-status"><option value="">No saved projects yet</option></select>
-            </div>
-            <button id="project-open" onclick="openProject()">Open project</button>
-            <button id="project-delete" onclick="deleteProject()">Delete project</button>
-            <button id="project-refresh" onclick="loadProjects()">Refresh list</button>
-          </div>
-          <p id="project-status" role="status" aria-live="polite">Loading projects…</p>
-        </div>
-
+        <div class="source-and-projects">
         <div class="brutal-card p-5 space-y-4 studio-command">
+          <h2>Import video</h2>
           <div
             class="flex flex-col lg:flex-row items-stretch lg:items-center gap-3"
           >
@@ -166,9 +145,15 @@
                 class="w-full bg-[var(--hooky-bg)] border border-white/[0.08] rounded-md pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-white/20 font-mono transition-colors"
               />
             </div>
-            <label class="local-source-button">Choose local video<input id="local-video-file" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.m4v,.webm" /></label>
+            <label class="local-source-button" for="local-video-file">Choose local video<input id="local-video-file" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.m4v,.webm" /></label>
             <button id="forget-local-source" type="button" onclick="forgetLocalVideo()" hidden>Forget local video</button>
-
+          </div>
+          <div class="topic-field">
+            <label for="clip-topic">Clip topic <span>(optional)</span></label>
+            <input id="clip-topic" type="text" maxlength="500" placeholder="For example: startup mistakes or practical advice" aria-describedby="topic-help" />
+            <p id="topic-help">Detect hooks searches spoken content with Gemini. Leave blank for general hooks.</p>
+          </div>
+          <p id="source-state" role="status" class="source-state"></p>
             <div
               class="studio-actions flex items-center gap-2 flex-wrap"
             >
@@ -203,14 +188,6 @@
                 <span>Run pipeline</span>
               </button>
             </div>
-          </div>
-
-          <div class="topic-field">
-            <label for="clip-topic">Clip topic <span>(optional)</span></label>
-            <input id="clip-topic" type="text" maxlength="500" placeholder="For example: startup mistakes or practical advice" aria-describedby="topic-help" />
-            <p id="topic-help">Detect hooks searches spoken content with Gemini. Leave blank for general hooks.</p>
-          </div>
-          <p id="source-state" role="status" class="source-state"></p>
           <div
             class="studio-overrides pt-3 border-t border-white/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
           >
@@ -386,6 +363,29 @@
           </div>
         </div>
 
+        <div class="project-panel brutal-card" role="region" aria-labelledby="projects-heading">
+          <h2 id="projects-heading">Projects</h2>
+          <p id="projects-help">Reopen moments and edits saved on this computer.</p>
+          <div class="project-row">
+            <div class="project-field">
+              <label for="project-name">Project name</label>
+              <input id="project-name" maxlength="100" placeholder="For example: Founder interview" aria-describedby="project-status" oninput="this.removeAttribute('aria-invalid'); projectMessage = ''; persistStudio()" />
+            </div>
+            <button id="project-save" onclick="saveProject()">Save project</button>
+            <button id="project-copy" onclick="saveProject(true)">Save as new</button>
+          </div>
+          <div class="project-row">
+            <div class="project-field">
+              <label for="project-list">Saved projects</label>
+              <select id="project-list" onchange="updateProjectControls()" aria-describedby="project-status"><option value="">No saved projects yet</option></select>
+            </div>
+            <button id="project-open" onclick="openProject()">Open project</button>
+            <button id="project-delete" onclick="deleteProject()">Delete project</button>
+            <button id="project-refresh" onclick="loadProjects()">Refresh list</button>
+          </div>
+          <p id="project-status" role="status" aria-live="polite">Loading projects…</p>
+        </div>
+        </div>
         <details class="jobs-history">
           <summary>Job history</summary>
           <div class="panel-feedback">
@@ -573,8 +573,15 @@
                   <label for="caption-search">Find a caption</label>
                   <input id="caption-search" type="search" placeholder="Search this clip" oninput="renderCaptionEditor()" />
                   <button id="caption-reset" type="button" onclick="resetCaptions()" disabled>Reset captions</button>
+                  <button id="caption-download" type="button" onclick="downloadCaptions()" disabled>Save SRT</button>
+                </div>
+                <div class="caption-tools">
+                  <button id="caption-earlier" type="button" onclick="applyCaptionTool('earlier')" disabled aria-label="Shift all captions 0.1 seconds earlier">0.1s earlier</button>
+                  <button id="caption-later" type="button" onclick="applyCaptionTool('later')" disabled aria-label="Shift all captions 0.1 seconds later">0.1s later</button>
+                  <button id="caption-undo" type="button" onclick="undoCaptionChange()" disabled>Undo caption change</button>
                 </div>
                 <p id="caption-editor-help">Saved in this browser. Changes apply to previews and exports.</p>
+                <p id="caption-timing-help">Times use source seconds. Place the cursor inside a caption to split it. Split timing is estimated. Captions outside the clip are excluded from exports.</p>
                 <p id="caption-edit-status" role="status" aria-live="polite"></p>
                 <div
                   id="dialogue-lines-box"
@@ -954,10 +961,10 @@
                   data-lucide="folder"
                   class="w-4 h-4 text-[var(--hooky-accent)]"
                 ></i>
-                <span>Your clips</span>
+                <span>Your <em>clips</em></span>
               </h2>
               <p class="text-xs text-slate-400 mt-1">
-                Finished clips saved on your computer.
+                Watch a finished clip or edit its cover and download a PNG.
               </p>
             </div>
             <div class="output-actions gallery-actions">
@@ -983,11 +990,13 @@
               Retry gallery
             </button>
           </div>
-          <div
+          <dialog
             id="active-video-player-box"
-            class="hidden p-5 bg-[var(--hooky-bg)] border border-white/10 rounded-xl space-y-3"
+            class="hidden output-review"
+            aria-labelledby="active-playing-title"
+            onclose="if (!this.open) closeActivePlayer()"
           >
-            <div class="flex items-center justify-between">
+            <div class="output-review-heading">
               <span
                 id="active-playing-title"
                 class="font-medium text-white text-sm font-mono"
@@ -998,21 +1007,32 @@
                 onclick="closeActivePlayer()"
                 class="text-slate-400 hover:text-white text-xs font-mono"
               >
-                Close player ✕
+                All clips ↓
               </button>
             </div>
             <div
-              class="max-w-xs mx-auto aspect-[9/16] overflow-hidden bg-black border border-white/10 rounded-lg"
+              class="output-review-stage"
             >
               <video
                 id="html5-video-player"
                 controls
+                playsinline
                 class="w-full h-full object-cover"
               >
                 <source id="video-source-elem" src="" type="video/mp4" />
               </video>
+              <div class="output-review-tools">
+                <button id="review-cover" aria-label="Edit this clip’s cover"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6"/></svg></button>
+                <a id="review-download" download aria-label="Download this clip"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10l5 5l5-5"/></g></svg></a>
+              </div>
             </div>
-          </div>
+            <div class="output-review-navigation">
+              <button id="review-previous" onclick="moveOutputVideo(-1)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432zM3 20V4"/></svg><span>Previous</span></button>
+              <span id="review-position" role="status"></span>
+              <button id="review-next" onclick="moveOutputVideo(1)"><span>Next</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 4v16M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/></svg></button>
+            </div>
+            <div id="review-thumbnails" class="output-review-rail" aria-label="Choose a clip"></div>
+          </dialog>
 
           <div id="outputs-container" class="space-y-6">
             <div id="outputs-grid" class="space-y-6">
@@ -1054,5 +1074,46 @@
         </div>
       </section>
     </main>
+    <dialog id="cover-studio" aria-labelledby="cover-heading">
+      <div class="cover-heading">
+        <div>
+          <h2 id="cover-heading">Cover Studio</h2>
+          <p id="cover-filename"></p>
+        </div>
+        <button id="cover-close" type="button" aria-label="Close Cover Studio">Close</button>
+      </div>
+      <div class="cover-desk">
+        <div class="cover-stage">
+          <div class="cover-art">
+            <img id="cover-preview" alt="Portrait cover preview" hidden />
+            <video id="cover-video" aria-label="Choose a frame from the clip" preload="metadata" playsinline muted controls hidden></video>
+          </div>
+          <button id="cover-watch" type="button">Watch clip</button>
+        </div>
+        <div class="cover-properties">
+          <label for="cover-title">Cover headline</label>
+          <input id="cover-title" type="text" maxlength="38" autocomplete="off" autofocus />
+          <fieldset>
+            <legend>Cover style</legend>
+            <div class="cover-looks">
+              <label for="cover-bold"><input id="cover-bold" type="radio" name="cover-style" value="bold" checked /><b aria-hidden="true">Aa</b>Bold</label>
+              <label for="cover-script"><input id="cover-script" type="radio" name="cover-style" value="script" /><b aria-hidden="true">Aa</b>Script</label>
+              <label for="cover-print"><input id="cover-print" type="radio" name="cover-style" value="print" /><b aria-hidden="true">Aa</b>Print</label>
+            </div>
+          </fieldset>
+          <label for="cover-time">Frame (seconds)</label>
+          <input id="cover-time" type="number" min="0" max="86400" step="0.1" value="0" required />
+          <label for="cover-crop">Framing</label>
+          <input type="range" id="cover-crop" min="0" max="100" value="50" />
+          <div class="cover-scale" aria-hidden="true"><span>Left</span><span>Right</span></div>
+          <div class="cover-actions">
+            <button id="cover-reset" type="button">Reset cover</button>
+            <a id="cover-download" download aria-disabled="true">Download PNG</a>
+          </div>
+          <p id="cover-status" role="status"></p>
+          <button id="cover-retry" type="button" hidden>Retry preview</button>
+        </div>
+      </div>
+    </dialog>
   </body>
 </html>
