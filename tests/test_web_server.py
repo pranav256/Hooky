@@ -2,6 +2,8 @@ import time
 import io
 import zipfile
 import json
+import asyncio
+import hashlib
 
 import pytest
 from unittest.mock import AsyncMock, Mock
@@ -102,6 +104,212 @@ def test_batch_resume_relationship_survives_saved_history():
     assert client.post("/api/jobs/batch", json={**body, "resume_indices": [0]}).status_code == 400
     assert client.post("/api/jobs/batch", json={**body, "resume_indices": [True]}).status_code == 400
     assert client.post("/api/jobs/batch", json={**body, "resume_of": "missing"}).status_code == 400
+
+
+def test_batch_resume_rechecks_missing_recorded_output_after_restart(tmp_path, monkeypatch):
+    manager = server._job_manager()
+    root = tmp_path / "original-exports"
+    root.mkdir()
+    clips = [{"start": index * 5, "end": index * 5 + 5, "title": str(index)} for index in range(3)]
+    original = {"id": "batch_missing", "type": "batch", "status": "running", "logs": [],
+                "output_root": str(root), "output_files": ["missing.mp4"],
+                "request": {"url": "https://example.com/video", "clips": clips},
+                "result": {"clips": [{"index": 0, "status": "completed", "output_file": "missing.mp4"},
+                                       {"index": 1, "status": "failed"}]}}
+    manager._save(original)
+    server._MANAGER = server.JobManager(manager.directory)
+    response = client.post("/api/jobs/batch", json={"url": original["request"]["url"], "clips": [clips[0]],
+                           "resume_of": original["id"], "resume_indices": [0], "replace_missing": True})
+    assert response.status_code == 200, response.text
+    recovery = server._job_manager().jobs[response.json()["job_id"]]
+    assert recovery["output_root"] == str(root)
+    assert recovery["request"]["resume_indices"] == [0]
+    assert client.post("/api/jobs/batch", json={"url": original["request"]["url"], "clips": [clips[0]],
+                       "resume_of": original["id"], "resume_indices": [0], "replace_missing": True}).status_code == 409
+
+
+@pytest.mark.parametrize("streams,expected", [({"video": 5, "audio": 5}, [0]),
+    ({"video": 2, "audio": 5}, []), ({"audio": 5}, []), ({"video": 5}, [])])
+def test_recovery_check_validates_each_required_stream(tmp_path, monkeypatch, streams, expected):
+    root = tmp_path / "exports"
+    root.mkdir()
+    (root / "saved.mp4").write_bytes(b"fixture" * 200)
+    job = {"id": "batch_streams", "type": "batch", "status": "completed", "logs": [],
+           "output_root": str(root), "output_files": ["saved.mp4"],
+           "request": {"url": "https://example.com/video", "clips": [{"start": 0, "end": 5}]},
+           "result": {"clips": [{"index": 0, "status": "completed", "output_file": "saved.mp4",
+                                  "streams": ["video", "audio"]}]}}
+    server._job_manager().jobs[job["id"]] = job
+    probe = Mock(return_value=streams)
+    monkeypatch.setattr(server, "get_stream_durations", probe)
+    response = client.post(f"/api/jobs/{job['id']}/recovery")
+    assert response.status_code == 200, response.text
+    assert response.json()["completed_indices"] == expected
+    assert response.json()["replace_indices"] == ([] if expected else [0])
+    assert len(server._job_manager().jobs) == 1
+    probe.assert_called_once_with(root / "saved.mp4")
+
+
+def test_recovery_requires_confirmation_and_blocks_unavailable_storage(tmp_path):
+    root = tmp_path / "exports"
+    root.mkdir()
+    clip = {"start": 0, "end": 5}
+    job = {"id": "batch_confirm", "type": "batch", "status": "completed", "logs": [],
+           "output_root": str(root), "output_files": ["deleted.mp4"],
+           "request": {"url": "https://example.com/video", "clips": [clip]}}
+    server._job_manager().jobs[job["id"]] = job
+    body = {**job["request"], "resume_of": job["id"], "resume_indices": [0]}
+    result = client.post("/api/jobs/batch", json=body)
+    assert result.status_code == 409 and "Confirm" in result.json()["detail"]
+    root.rmdir()
+    assert client.post("/api/jobs/batch", json={**body, "replace_missing": True}).status_code == 409
+    assert len(server._job_manager().jobs) == 1
+
+
+def test_recovery_preserves_nested_recovery_outputs(tmp_path, monkeypatch):
+    manager = server._job_manager()
+    root = tmp_path / "exports"
+    root.mkdir()
+    (root / "saved.mp4").write_bytes(b"fixture" * 200)
+    def verify_streams(path):
+        manager.jobs.setdefault("batch_unrelated", {"id": "batch_unrelated", "request": {}})
+        return {"video": 5, "audio": 5}
+    monkeypatch.setattr(server, "get_stream_durations", verify_streams)
+    clips = [{"start": 0, "end": 5}, {"start": 5, "end": 10}, {"start": 10, "end": 15}]
+    original = {"id": "batch_root", "type": "batch", "status": "failed", "logs": [],
+                "request": {"url": "https://example.com/video", "clips": clips}}
+    child = {"id": "batch_child", "type": "batch", "status": "failed", "logs": [],
+             "request": {"url": original["request"]["url"], "clips": [clips[2], clips[0]],
+                         "resume_of": original["id"], "resume_indices": [2, 0]}}
+    grandchild = {"id": "batch_grandchild", "type": "batch", "status": "completed", "logs": [],
+                  "output_root": str(root), "output_files": ["saved.mp4"],
+                  "request": {"url": original["request"]["url"], "clips": [clips[0]],
+                              "resume_of": child["id"], "resume_indices": [1]}}
+    for job in (original, child, grandchild):
+        manager.jobs[job["id"]] = job
+    response = client.post(f"/api/jobs/{original['id']}/recovery")
+    assert response.json() == {"completed_indices": [0], "replace_indices": [], "active": False}
+    body = {"url": original["request"]["url"], "clips": [clips[0]],
+            "resume_of": original["id"], "resume_indices": [0], "replace_missing": True}
+    assert client.post("/api/jobs/batch", json=body).status_code == 409
+
+
+def test_recovery_finds_a_published_clip_without_its_checkpoint(tmp_path, monkeypatch):
+    root = tmp_path / "exports"
+    (root / "Video").mkdir(parents=True)
+    source = "https://example.com/video"
+    job_id = "batch_" + "a" * 32
+    identity = hashlib.sha256(f"{source}:0:5".encode()).hexdigest()[:16]
+    output = root / "Video" / f"reel_saved_{job_id}_{identity}.mp4"
+    output.write_bytes(b"fixture" * 200)
+    job = {"id": job_id, "type": "batch", "status": "interrupted", "logs": [],
+           "output_root": str(root), "request": {"url": source, "clips": [{"start": 0, "end": 5, "title": "Saved"}]},
+           "result": {"clips": []}, "output_files": []}
+    server._job_manager().jobs[job_id] = job
+    monkeypatch.setattr(server, "get_stream_durations", Mock(return_value={"video": 5, "audio": 5}))
+    response = client.post(f"/api/jobs/{job_id}/recovery")
+    assert response.status_code == 200
+    assert response.json()["completed_indices"] == [0]
+    assert output.read_bytes() == b"fixture" * 200
+
+
+def test_concurrent_batch_retries_start_one_recovery():
+    job = {"id": "batch_concurrent", "type": "batch", "status": "interrupted", "logs": [],
+           "request": {"url": "https://example.com/video", "clips": [{"start": 0, "end": 5}]}}
+    manager = server._job_manager()
+    manager.jobs[job["id"]] = job
+    body = json.dumps({**job["request"], "resume_of": job["id"], "resume_indices": [0]}).encode()
+    async def submit():
+        request = server.Request({"type": "http"}, receive=AsyncMock(return_value={
+            "type": "http.request", "body": body, "more_body": False}))
+        return await server.render_selected_clips(request)
+    async def both():
+        return await asyncio.gather(submit(), submit(), return_exceptions=True)
+    results = asyncio.run(both())
+    assert sum(isinstance(result, dict) and "job_id" in result for result in results) == 1
+    assert sum(isinstance(result, server.HTTPException) and result.status_code == 409 for result in results) == 1
+    assert len(manager.jobs) == 2
+
+
+def test_make_recovery_preserves_saved_source_title():
+    job = {"id": "make_title", "type": "make", "status": "interrupted", "logs": [],
+           "request": {"target": "https://example.com/video", "style": "gold", "framing": "fit"},
+           "result": {"video_title": "Original source", "hooks": [{"start": 0, "end": 5, "title": "Moment"}]}}
+    manager = server._job_manager()
+    manager.jobs[job["id"]] = job
+    response = client.post("/api/jobs/batch", json={"url": job["request"]["target"],
+        "style": "gold", "framing": "fit", "video_title": "Changed source",
+        "resume_of": job["id"], "resume_indices": [0], "clips": job["result"]["hooks"]})
+    assert response.status_code == 200, response.text
+    assert manager.jobs[response.json()["job_id"]]["request"]["clips"][0]["video_title"] == "Original source"
+
+
+def test_recovery_blocks_missing_storage_before_scanning_unrecorded_outputs(tmp_path):
+    job = {"id": "batch_" + "b" * 32, "type": "batch", "status": "interrupted", "logs": [],
+           "output_root": str(tmp_path / "disconnected"), "output_files": [],
+           "request": {"url": "https://example.com/video", "clips": [{"start": 0, "end": 5}]}}
+    server._job_manager().jobs[job["id"]] = job
+    response = client.post(f"/api/jobs/{job['id']}/recovery")
+    assert response.status_code == 409
+
+
+def test_recovery_keeps_legacy_audio_uncertainty_for_review(tmp_path, monkeypatch):
+    (tmp_path / "silent.mp4").write_bytes(b"fixture" * 200)
+    job = {"id": "batch_legacy", "type": "batch", "status": "completed", "logs": [],
+           "output_root": str(tmp_path), "output_files": ["silent.mp4"],
+           "request": {"url": "https://example.com/video", "clips": [{"start": 0, "end": 5}]}}
+    server._job_manager().jobs[job["id"]] = job
+    monkeypatch.setattr(server, "get_stream_durations", Mock(return_value={"video": 5}))
+    response = client.post(f"/api/jobs/{job['id']}/recovery")
+    assert response.status_code == 409
+    assert "audio" in response.json()["detail"]
+    job["result"] = {"clips": [{"index": 0, "status": "completed", "streams": ["video"]}]}
+    assert client.post(f"/api/jobs/{job['id']}/recovery").json()["completed_indices"] == [0]
+
+
+@pytest.mark.parametrize("filename", ["../outside.mp4", "web_cache/saved.mp4", ".private/saved.mp4", "downloads/saved.mp4"])
+def test_recovery_rejects_unsafe_saved_paths_without_probing(tmp_path, monkeypatch, filename):
+    job = {"id": "batch_path", "type": "batch", "status": "completed", "logs": [],
+           "output_root": str(tmp_path), "output_files": [filename],
+           "request": {"url": "https://example.com/video", "clips": [{"start": 0, "end": 5}]}}
+    server._job_manager().jobs[job["id"]] = job
+    probe = Mock()
+    monkeypatch.setattr(server, "get_stream_durations", probe)
+    assert client.post(f"/api/jobs/{job['id']}/recovery").status_code == 409
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize("failure,code", [(PermissionError("denied"), 409),
+    (server.subprocess.TimeoutExpired("ffprobe", 1), 409),
+    (server.subprocess.CalledProcessError(1, "ffprobe"), 200), (ValueError("unreadable video"), 200)])
+def test_recovery_distinguishes_damaged_media_from_unavailable_probe(tmp_path, monkeypatch, failure, code):
+    output = tmp_path / "saved.mp4"
+    content = b"fixture" * 200
+    output.write_bytes(content)
+    job = {"id": "batch_probe", "type": "batch", "status": "completed", "logs": [],
+           "output_root": str(tmp_path), "output_files": ["saved.mp4"],
+           "request": {"url": "https://example.com/video", "clips": [{"start": 0, "end": 5}]}}
+    server._job_manager().jobs[job["id"]] = job
+    monkeypatch.setattr(server, "get_stream_durations", Mock(side_effect=failure))
+    response = client.post(f"/api/jobs/{job['id']}/recovery")
+    assert response.status_code == code, response.text
+    if code == 200:
+        assert response.json() == {"completed_indices": [], "replace_indices": [0], "active": False}
+    assert output.read_bytes() == content
+
+
+@pytest.mark.parametrize("field,value", [("crop_x", 0.1), ("title", "Changed"),
+    ("caption_edits", [{"start": 1, "end": 2, "text": "Different"}]),
+    ("caption_track", {"source": [{"start": 1, "end": 2, "text": "Original"}],
+                       "cues": [{"start": 1, "end": 2, "text": "Changed"}]})])
+def test_batch_resume_rejects_changed_export_edits(field, value):
+    clip = {"start": 1, "end": 5, "title": "Original", "crop_x": 0.7}
+    job = {"id": "batch_edits", "type": "batch", "status": "failed", "logs": [],
+           "request": {"url": "https://example.com/video", "clips": [clip]}}
+    server._job_manager().jobs[job["id"]] = job
+    response = client.post("/api/jobs/batch", json={"url": job["request"]["url"],
+        "resume_of": job["id"], "resume_indices": [0], "clips": [{**clip, field: value}]})
+    assert response.status_code == 400
 
 
 @pytest.mark.parametrize("style", [None, "gold"])

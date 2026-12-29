@@ -14,7 +14,7 @@ from hooky.core.cutter import IncompleteRenderError, cut_clip
 from hooky.core.downloader import _format_string, _pick_height, yt_dlp_auth_args
 from hooky.core.source_text import caption_words, apply_caption_edits
 from hooky.core.subtitles import build_ass
-from hooky.core.utils import format_timestamp
+from hooky.core.utils import format_timestamp, get_stream_durations
 from hooky.web.analyzer import extract_youtube_id, prepare_source, extract_ranked_scenes, _caption_cues
 from hooky.web.sources import local_source, probe_video
 
@@ -24,7 +24,15 @@ def sanitize_folder_name(name: str, fallback: str = "video_reels") -> str:
     return re.sub(r"\s+", " ", cleaned).strip(". ")[:60].rstrip(". ") or fallback
 
 
-async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | None = None) -> str:
+async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | None = None, *, progress_range=(0, 100)) -> str:
+    def report_progress(percent: int, step: str) -> None:
+        batch = (job.get("result") or {}).get("batch")
+        if batch:
+            batch["clip_progress"] = max(batch["clip_progress"], percent)
+            step = f"Clip {batch['current']} of {batch['total']}. {step}"
+        progress = int(progress_range[0] + (progress_range[1] - progress_range[0]) * percent / 100)
+        job.update(progress=max(job.get("progress", 0), progress), step=step)
+
     url, start, end = payload["url"], payload["start"], payload["end"]
     if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
         raise ValueError("Invalid selected clip timestamps.")
@@ -73,7 +81,7 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
         options["background_height"] = 320
     for attempt in range(2):
         if not is_local and not (snippet.exists() and snippet.stat().st_size > 1000):
-            job.update(progress=25, step="Downloading selected footage...")
+            report_progress(25, "Downloading selected footage...")
             print(f"[downloader] Fetching {end - start:.2f}s section from {url}", flush=True)
             process = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "yt_dlp", *yt_dlp_auth_args(), "--download-sections", f"*{downloaded_start}-{end + 1}",
@@ -88,7 +96,7 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
                     print("[downloader] Section download failed; requesting fresh media links and retrying once.", flush=True)
                     continue
                 raise RuntimeError(f"Section download failed: {error.decode('utf-8', errors='replace')[-500:]}")
-        job.update(progress=75, step="Encoding draft preview..." if payload.get("draft") else "Encoding vertical reel...")
+        report_progress(75, "Encoding draft preview..." if payload.get("draft") else "Encoding vertical reel...")
         print(f"[ffmpeg] Encoding {filename} ({style}, {framing})", flush=True)
         try:
             if not is_local:
@@ -119,19 +127,31 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
 async def render_batch(payload: dict, job: dict, cache: Path, checkpoint=None, *, prepared=None) -> list[str]:
     metadata, cues = prepared if prepared is not None else await prepare_source(payload["url"], cache, job)
     outcomes, outputs = [], []
-    job["result"] = {**(job.get("result") or {}), "clips": outcomes}
+    total = len(payload["clips"])
+    base = min(95, max(35, job.get("progress", 0)))
+    span = (95 - base) / total
+    summary = {"processed": 0, "saved": 0, "total": total, "current": 0, "clip_progress": 0}
+    job["result"] = {**(job.get("result") or {}), "clips": outcomes, "batch": summary}
+    job["progress"] = base
     if checkpoint:
         checkpoint()
     for index, clip in enumerate(payload["clips"]):
-        job.update(step=f"Exporting selected clip {index + 1}/{len(payload['clips'])}...", progress=10)
+        progress_range = (base + span * index, base + span * (index + 1))
+        summary.update(current=index + 1, clip_progress=0)
+        job.update(step=f"Exporting selected clip {index + 1}/{total}...", progress=progress_range[0])
         try:
-            output = await render_clip({**clip, "source_duration": metadata.get("duration")}, job, cache / str(index), cues)
+            output = await render_clip({**clip, "source_duration": metadata.get("duration")}, job, cache / str(index), cues,
+                                       progress_range=progress_range)
+            streams = await asyncio.to_thread(get_stream_durations, OUTPUT_DIR / output)
             outputs.append(output)
-            outcomes.append({"index": index, "title": clip["title"], "status": "completed", "output_file": output})
+            outcomes.append({"index": index, "title": clip["title"], "status": "completed", "output_file": output,
+                             "streams": list(streams)})
             job.update(output_files=outputs[:], output_file=outputs[0])
         except Exception as exc:
             outcomes.append({"index": index, "title": clip["title"], "status": "failed", "error": str(exc)[:1000]})
             print(f"[batch] Clip {index + 1} failed: {exc}", flush=True)
+        summary.update(processed=index + 1, saved=len(outputs), clip_progress=100)
+        job.update(progress=progress_range[1], step=f"{index + 1}/{total} clips processed, {len(outputs)} saved")
         if checkpoint:
             checkpoint()
     failed = sum(item["status"] == "failed" for item in outcomes)

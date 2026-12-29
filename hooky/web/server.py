@@ -6,6 +6,7 @@ import sys
 import json
 import secrets
 import hmac
+import hashlib
 import asyncio
 import math
 import tempfile
@@ -33,7 +34,7 @@ from hooky.web.jobs import JobManager, TERMINAL, prune_cache
 from hooky.doctor import dependency_checks
 from hooky.desktop import open_path
 from hooky.core.subtitles import STYLES
-from hooky.core.utils import validate_video_url
+from hooky.core.utils import validate_video_url, get_stream_durations
 from hooky.core.source_text import caption_srt, validate_caption_edits, validate_caption_track
 from hooky.web import projects
 from hooky.web.sources import LOCAL_SOURCE, MAX_UPLOAD_BYTES, VIDEO_SUFFIXES, local_source, probe_video
@@ -684,7 +685,7 @@ def _clip_payload(data: dict, settings: dict[str, str] | None = None) -> dict:
     return payload
 
 
-def _completed_job_clips(job: dict, seen: set[str] | None = None) -> tuple[set[int], bool]:
+def _completed_job_clips(job: dict, seen: set[str] | None = None, *, verify: bool = False) -> tuple[set[int], bool]:
     seen = seen if seen is not None else set()
     job_id = job.get("id")
     if not job_id or job_id in seen:
@@ -702,18 +703,98 @@ def _completed_job_clips(job: dict, seen: set[str] | None = None) -> tuple[set[i
                      and row.get("status") == "completed"}
     else:
         completed = set(range(min(len(planned), len(job.get("output_files") or []))))
+    discovered = {}
+    if verify and job.get("output_root"):
+        try:
+            root = Path(job["output_root"])
+            if not root.is_dir() or _redirected(root):
+                raise OSError
+            with os.scandir(root) as entries:
+                next(entries, None)
+        except OSError:
+            raise HTTPException(status_code=409, detail="Cannot check output storage. Reconnect it and check file permissions before retrying.") from None
+    if verify and job.get("output_root") and re.fullmatch(r"(?:batch|make)_[0-9a-f]{32}", job_id):
+        try:
+            root = Path(job["output_root"])
+            source = job.get("request", {}).get("url") or job.get("request", {}).get("target")
+            for index, clip in enumerate(planned):
+                if index in completed:
+                    continue
+                identity = hashlib.sha256(f"{source}:{clip['start']}:{clip['end']}".encode()).hexdigest()[:16]
+                matches = list(root.glob(f"*/reel_*_{job_id}_{identity}.mp4"))
+                if len(matches) > 1:
+                    raise HTTPException(status_code=409, detail="More than one output matches this clip. Check Output Gallery before exporting again.")
+                if matches:
+                    discovered[index] = matches[0].relative_to(root).as_posix()
+                    completed.add(index)
+        except (OSError, KeyError, TypeError, ValueError):
+            raise HTTPException(status_code=409, detail="Cannot check output storage. Reconnect it and check file permissions before retrying.") from None
+    if verify and completed:
+        if not job.get("output_root"):
+            raise HTTPException(status_code=409, detail="This older job has no saved output location. Check Output Gallery before exporting again.")
+        root = Path(job["output_root"])
+        try:
+            if not root.is_dir() or _redirected(root):
+                raise OSError
+            root = root.resolve(strict=True)
+            rows = {row["index"]: row for row in outcomes or [] if isinstance(row, dict) and row.get("index") in completed}
+            order = list(rows) if rows else sorted(completed)
+            files = dict(zip(order, job.get("output_files") or []))
+            files.update(discovered)
+            for index in completed.copy():
+                row = rows.get(index, {})
+                filename = row.get("output_file") or files.get(index)
+                if not isinstance(filename, str) or not filename:
+                    raise OSError
+                path = root / filename
+                if (not path.resolve().is_relative_to(root) or path.suffix.lower() != ".mp4"
+                        or any(_redirected(parent) for parent in (path, *path.parents) if parent != root.parent)
+                        or any(part.startswith(".") or part in {"web_cache", "downloads"} for part in path.relative_to(root).parts)):
+                    raise OSError
+                try:
+                    size = path.stat().st_size
+                    with path.open("rb") as source:
+                        source.read(1)
+                except FileNotFoundError:
+                    completed.discard(index)
+                    continue
+                try:
+                    streams = get_stream_durations(path) if size > 1000 else {}
+                    duration = float(planned[index]["end"]) - float(planned[index]["start"])
+                    if "video" in streams and "audio" not in streams and not row.get("streams"):
+                        raise HTTPException(status_code=409, detail="This clip has no saved stream receipt and contains no audio. Check it in Output Gallery before exporting again.")
+                    if ("video" not in streams or not set(row.get("streams") or []).issubset(streams)
+                            or not all(math.isfinite(value) and abs(value - duration) < 0.5 for value in streams.values())):
+                        completed.discard(index)
+                except (ValueError, KeyError, subprocess.CalledProcessError):
+                    completed.discard(index)
+                except subprocess.TimeoutExpired:
+                    raise OSError from None
+        except (OSError, ValueError, TypeError):
+            raise HTTPException(status_code=409, detail="Cannot verify saved clips. Reconnect output storage and check file permissions and FFprobe before retrying.") from None
     active_recovery = False
-    for recovery in _job_manager().jobs.values():
+    for recovery in list(_job_manager().jobs.values()):
         request = recovery.get("request") or {}
         if request.get("resume_of") != job_id:
             continue
-        recovered, active = _completed_job_clips(recovery, seen)
+        recovered, active = _completed_job_clips(recovery, seen, verify=verify)
         active_recovery |= active or recovery.get("status") not in TERMINAL
         indices = request.get("resume_indices") or []
         for index in recovered:
             if index < len(indices) and type(indices[index]) is int and 0 <= indices[index] < len(planned):
                 completed.add(indices[index])
     return completed, active_recovery
+
+
+@app.post("/api/jobs/{job_id}/recovery")
+async def check_job_recovery(job_id: str):
+    job = _job_manager().jobs.get(job_id)
+    if not job or job.get("type") not in {"make", "batch"} or job.get("status") not in TERMINAL:
+        raise HTTPException(status_code=400, detail="Choose a finished or interrupted batch from history.")
+    recorded, _ = _completed_job_clips(job)
+    completed, active = await asyncio.to_thread(_completed_job_clips, job, verify=True)
+    return {"completed_indices": sorted(completed), "replace_indices": sorted(recorded - completed),
+            "active": active or _completed_job_clips(job)[1]}
 
 
 @app.post("/api/jobs/batch")
@@ -727,7 +808,7 @@ async def render_selected_clips(request: Request):
     payload = {"url": payloads[0]["url"], "clips": payloads, "title": "Selected clips"}
     if "resume_of" in data:
         original = _job_manager().jobs.get(_request_text(data, "resume_of"))
-        if not original or original.get("status") not in {"failed", "cancelled", "interrupted"}:
+        if not original or original.get("status") not in TERMINAL:
             raise HTTPException(status_code=400, detail="Choose an unfinished job from history to resume.")
         prior = original.get("request") or {}
         planned = prior.get("clips") if original["type"] == "batch" else (original.get("result") or {}).get("hooks")
@@ -737,12 +818,23 @@ async def render_selected_clips(request: Request):
                 or len(set(indices)) != len(indices)):
             raise HTTPException(status_code=400, detail="The clips no longer match this job. Reload history and try again.")
         for index, clip in zip(indices, payloads):
-            expected = _clip_payload({**prior, **planned[index], "url": prior.get("url") or prior.get("target")}, settings)
-            if any(clip[key] != expected[key] for key in ("url", "start", "end", "style", "framing")):
+            expected = _clip_payload({**prior,
+                "video_title": (original.get("result") or {}).get("video_title") or prior.get("video_title") or prior.get("source_title") or "",
+                **planned[index], "url": prior.get("url") or prior.get("target")}, settings)
+            if (any(clip[key] != expected[key] for key in ("url", "start", "end", "style", "framing", "title"))
+                    or any(clip.get(key, 0.5) != expected.get(key, 0.5) for key in ("crop_x", "crop_y"))
+                    or any(clip.get(key, []) != expected.get(key, []) for key in ("caption_edits",))
+                    or clip.get("caption_track") != expected.get("caption_track")):
                 raise HTTPException(status_code=400, detail="The clips no longer match this job. Reload history and try again.")
-        completed, active = _completed_job_clips(original)
-        if active or completed.intersection(indices):
+            clip["video_title"] = expected["video_title"]
+        recorded, _ = _completed_job_clips(original)
+        completed, active = await asyncio.to_thread(_completed_job_clips, original, verify=True)
+        if active or _completed_job_clips(original)[1] or completed.intersection(indices):
             raise HTTPException(status_code=409, detail="These clips are already being recovered or have finished.")
+        if (recorded - completed).intersection(indices) and data.get("replace_missing") is not True:
+            raise HTTPException(status_code=409, detail="Some saved clips are missing or damaged. Confirm their regeneration before retrying.")
+        if original.get("output_root"):
+            settings["OUTPUT_DIR"] = original["output_root"]
         payload.update(resume_of=original["id"], resume_indices=indices)
     return await _launch("batch", payload, settings)
 

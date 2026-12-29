@@ -106,6 +106,7 @@ let jobs = [],
   sourceForHooks = "",
   activeTab = "studio";
 let jobStarting = false,
+  recoveryChecking = false,
   sourceUploading = false,
   jobLoopRunning = false,
   jobsLoading = false,
@@ -1040,7 +1041,7 @@ function toggleTerminalLogs() {
 // ==================== ENGINE API CALLS ====================
 
 function studioBusy() {
-  return jobStarting || sourceUploading || Boolean(activeJobId) || jobsLoading || jobsFailed || projectLoading;
+  return jobStarting || recoveryChecking || sourceUploading || Boolean(activeJobId) || jobsLoading || jobsFailed || projectLoading;
 }
 function sourceChanged() {
   return sourceForHooks !== document.getElementById("source-url").value.trim();
@@ -1076,6 +1077,7 @@ function plannedJobClips(job) {
   return job.type === "batch" ? job.request?.clips : job.type === "make" ? job.result?.hooks : null;
 }
 function completedClipIndices(job, seen = new Set()) {
+  if (Array.isArray(job.verified_completed_indices)) return new Set(job.verified_completed_indices);
   if (seen.has(job.id)) return new Set();
   seen.add(job.id);
   const planned = plannedJobClips(job) || [], outcomes = job.result?.clips;
@@ -1101,6 +1103,7 @@ function completedClipIndices(job, seen = new Set()) {
 function renderJobHistory() {
   if (!document.querySelector(".jobs-history").open) return;
   const container = document.getElementById("jobs-list");
+  const focusedJob = container.contains(document.activeElement) ? document.activeElement.closest("li")?.dataset.jobId : null;
   container.replaceChildren();
   jobs.forEach((job) => {
     const row = document.createElement("li"),
@@ -1108,10 +1111,11 @@ function renderJobHistory() {
       title = document.createElement("strong"),
       detail = document.createElement("small"),
       status = document.createElement("span");
+    row.dataset.jobId = job.id;
     const batchClips = plannedJobClips(job);
     const savedClips = batchClips ? completedClipIndices(job).size : job.output_files?.length || 0;
     title.textContent = job.title || job.url || job.target || job.type || "Job";
-    detail.textContent = (job.type || "job") + " · " + job.id + (batchClips ? ` · ${savedClips} of ${batchClips.length} clips saved` : "");
+    detail.textContent = (job.type || "job") + " · " + job.id + (batchClips ? ` · ${savedClips} of ${batchClips.length} clips ${Array.isArray(job.verified_completed_indices) ? "verified" : "recorded"}` : "");
     description.append(title, detail);
     status.textContent =
       job.status +
@@ -1139,15 +1143,16 @@ function renderJobHistory() {
         switchTab("studio");
       };
       row.append(restore);
-    } else if (["failed", "cancelled", "interrupted"].includes(job.status) && (!batchClips?.length || savedClips < batchClips.length)) {
+    } else if (batchClips?.length || ["failed", "cancelled", "interrupted"].includes(job.status)) {
       const retry = document.createElement("button");
-      retry.textContent = batchClips?.length ? "Resume unfinished clips" : "Retry job";
-      retry.disabled = Boolean(activeJobId) || jobStarting;
+      retry.textContent = batchClips?.length ? savedClips === batchClips.length ? "Check saved clips" : "Resume unfinished clips" : "Retry job";
+      retry.disabled = Boolean(activeJobId) || jobStarting || recoveryChecking;
       retry.onclick = () => retryJob(job);
       row.append(retry);
     }
     container.append(row);
   });
+  if (focusedJob) container.querySelector(`[data-job-id="${CSS.escape(focusedJob)}"] button`)?.focus();
   if (!jobs.length) {
     const row = document.createElement("li");
     row.textContent = "No jobs yet. Detect hooks from a source video.";
@@ -1177,6 +1182,9 @@ function showJob(job) {
   document.getElementById("active-task-id").textContent = job.id;
   document.getElementById("stepper-status-text").textContent =
     job.status + ": " + (job.step || job.type || "Working");
+  const batch = job.result?.batch;
+  if (batch) document.getElementById("stepper-status-text").textContent +=
+    ` · ${batch.processed}/${batch.total} processed · ${batch.saved} saved · current clip ${batch.clip_progress}%`;
   const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
   document.getElementById("stepper-percent").textContent = progress + "%";
   document.getElementById("stepper-progress-fill").style.width = progress + "%";
@@ -1445,7 +1453,7 @@ async function cancelJob(id = activeJobId) {
   }
 }
 async function startJob(type, endpoint, payload) {
-  if (jobStarting || sourceUploading || activeJobId || jobsLoading || jobsFailed || projectLoading) return;
+  if (jobStarting || recoveryChecking || sourceUploading || activeJobId || jobsLoading || jobsFailed || projectLoading) return;
   if ((type === "make" || type === "analyze") && currentProject && !confirmProjectChange("Analyze a new source?")) return;
   document.getElementById("studio-alert").classList.add("hidden");
   jobStarting = true;
@@ -1643,6 +1651,8 @@ async function triggerMakePipeline() {
   });
 }
 async function retryJob(job) {
+  if (studioBusy()) return;
+  const historyJob = job;
   job = { ...job, ...job.request };
   const source = job.url || job.target;
   if (!source)
@@ -1653,13 +1663,38 @@ async function retryJob(job) {
   switchTab("studio");
   const plannedClips = plannedJobClips(job);
   if (plannedClips?.length) {
-    const completed = completedClipIndices(job);
+    let checked;
+    recoveryChecking = true;
+    updateJobControls();
+    document.getElementById("jobs-status").textContent = "Checking saved clips...";
+    try {
+      checked = await apiJson(`/api/jobs/${encodeURIComponent(job.id)}/recovery`, {method: "POST", signal: AbortSignal.timeout(180000)});
+      if (checked.active) throw new Error("Recovery is already running. Reload history to follow it.");
+      if (!Array.isArray(checked.completed_indices) || !Array.isArray(checked.replace_indices)) throw new Error("Could not verify saved clips. Reload history and try again.");
+      historyJob.verified_completed_indices = checked.completed_indices;
+      if (checked.replace_indices.length && !window.confirm(`${checked.replace_indices.length} recorded clips are missing or damaged. Recreate them? Existing files will be kept.`)) {
+        document.getElementById("jobs-status").textContent = "No clips were regenerated.";
+        return;
+      }
+    } catch (error) {
+      appendConsoleLog("[recovery error] " + error.message);
+      document.getElementById("jobs-status").textContent = error.message;
+      return;
+    } finally {
+      recoveryChecking = false;
+      updateJobControls();
+    }
+    rememberJob(historyJob);
+    const completed = new Set(checked.completed_indices);
     const indices = plannedClips.flatMap((clip, index) => completed.has(index) ? [] : [index]);
     const clips = indices.map(index => plannedClips[index]);
-    if (!clips.length) return appendConsoleLog("[job] All selected clips finished; no retry is needed.");
+    if (!clips.length) {
+      document.getElementById("jobs-status").textContent = "All selected clips are verified.";
+      return appendConsoleLog("[job] All selected clips finished; no retry is needed.");
+    }
     return startJob("batch", "/api/jobs/batch", { url: source, video_title: job.video_title || job.result?.video_title,
       style: job.style || job.result?.recommended_style, framing: job.framing || job.result?.recommended_framing,
-      clips, resume_of: job.id, resume_indices: indices });
+      clips, resume_of: job.id, resume_indices: indices, replace_missing: checked.replace_indices.length > 0 });
   }
   if (job.type === "analyze") {
     document.getElementById("clip-topic").value = job.topic || "";

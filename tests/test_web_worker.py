@@ -84,6 +84,7 @@ def test_make_worker_publishes_outputs_after_clip_failure(tmp_path, monkeypatch,
     monkeypatch.setattr(rendering, "extract_ranked_scenes", lambda *args, **kwargs: [
         {"title": "Failed", "start": 0, "end": 5}, {"title": "Saved", "start": 10, "end": 15}])
     monkeypatch.setattr(rendering, "render_clip", AsyncMock(side_effect=[RuntimeError("bad segment"), "Source/saved.mp4"]))
+    monkeypatch.setattr(rendering, "get_stream_durations", Mock(return_value={"video": 5, "audio": 5}))
     job = {"id": "make_checkpoint", "type": "make", "status": "running", "progress": 5}
     assert asyncio.run(worker.run({"job": job, "payload": {"target": target, "style": "gold", "framing": "fit"}})) == 1
     events = [json.loads(line.removeprefix(worker.EVENT_PREFIX))

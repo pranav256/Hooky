@@ -185,6 +185,37 @@ def test_uploaded_video_make_job_exports_through_real_worker_and_survives_restar
         assert restored["status"] == "completed" and restored["output_files"] == job["output_files"]
         assert api.get("/api/outputs").json()["count"] == 1
         assert api.get("/api/outputs/download-all").status_code == 200
+        checked = api.post(f"/api/jobs/{job_id}/recovery")
+        assert checked.status_code == 200, checked.text
+        assert checked.json() == {"completed_indices": [0], "replace_indices": [], "active": False}
+        silent = tmp_path / "without-audio.mp4"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(output), "-an", "-c:v", "copy", str(silent)],
+                       check=True, capture_output=True, timeout=30)
+        silent.replace(output)
+        damaged = output.read_bytes()
+        checked = api.post(f"/api/jobs/{job_id}/recovery")
+        assert checked.json() == {"completed_indices": [], "replace_indices": [0], "active": False}
+        body = {"url": reference, "style": "clean", "framing": "fit",
+                "resume_of": job_id, "resume_indices": [0], "clips": restored["result"]["hooks"]}
+        assert api.post("/api/jobs/batch", json=body).status_code == 409
+        launch = api.post("/api/jobs/batch", json={**body, "replace_missing": True})
+        assert launch.status_code == 200, launch.text
+        recovery_id = launch.json()["job_id"]
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            recovered = api.get(f"/api/jobs/{recovery_id}").json()
+            if recovered["status"] in {"completed", "failed", "interrupted"}:
+                break
+            time.sleep(0.1)
+        assert recovered["status"] == "completed", recovered
+        replacement = tmp_path / "output" / recovered["output_files"][0]
+        assert replacement != output and output.read_bytes() == damaged
+        assert set(get_stream_durations(replacement)) == {"video", "audio"}
+        assert api.post(f"/api/jobs/{job_id}/recovery").json()["completed_indices"] == [0]
+        assert api.post("/api/jobs/batch", json={**body, "replace_missing": True}).status_code == 409
+        manager = server._job_manager()
+        api.portal.call(settle)
+        assert not manager.processes
 
 
 @pytest.mark.parametrize("framing", ["center", "fit"])

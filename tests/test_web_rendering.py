@@ -44,6 +44,7 @@ def test_manual_crop_position_is_applied_only_to_crop_framing():
 
 
 def test_batch_checkpoints_each_clip_outcome_and_keeps_partial_outputs(tmp_path, monkeypatch):
+    monkeypatch.setattr(rendering, "get_stream_durations", Mock(return_value={"video": 5, "audio": 5}), raising=False)
     monkeypatch.setattr(rendering, "prepare_source", AsyncMock(return_value=({"title": "Source", "duration": 30}, [])))
     render = AsyncMock(side_effect=["Source/reel_one.mp4", RuntimeError("encode failed")])
     monkeypatch.setattr(rendering, "render_clip", render)
@@ -57,8 +58,58 @@ def test_batch_checkpoints_each_clip_outcome_and_keeps_partial_outputs(tmp_path,
             json.loads(json.dumps({"result": job["result"], "output_files": job.get("output_files", [])})))))
     assert checkpoints[0]["result"]["clips"] == []
     assert [item["status"] for item in checkpoints[1]["result"]["clips"]] == ["completed"]
+    assert checkpoints[1]["result"]["clips"][0]["streams"] == ["video", "audio"]
     assert [item["status"] for item in checkpoints[2]["result"]["clips"]] == ["completed", "failed"]
     assert checkpoints[2]["output_files"] == ["Source/reel_one.mp4"]
+
+
+def test_batch_progress_never_resets_and_counts_failed_clips(tmp_path, monkeypatch, media_boundary):
+    monkeypatch.setattr(rendering, "prepare_source", AsyncMock(return_value=({"duration": 30}, [])))
+    monkeypatch.setattr(rendering, "get_stream_durations", Mock(return_value={"video": 5, "audio": 5}))
+    job = {"id": "batch_progress", "progress": 5}
+    observed = []
+    original_render = rendering.render_clip
+    async def record_render(*args, **kwargs):
+        observed.append(job["progress"])
+        return await original_render(*args, **kwargs)
+    def encode(**kwargs):
+        observed.append(job["progress"])
+        if kwargs["out_path"].name.startswith("reel_two_"):
+            raise RuntimeError("Fixture encoder failure")
+        kwargs["out_path"].write_bytes(b"encoded" * 200)
+    monkeypatch.setattr(rendering, "render_clip", record_render)
+    monkeypatch.setattr(rendering, "cut_clip", encode)
+    payload = {"url": "https://example.com/video", "clips": [
+        {**clip_payload(), "start": index * 5, "end": index * 5 + 5, "title": title}
+        for index, title in enumerate(("One", "Two", "Three"))]}
+    with pytest.raises(RuntimeError, match="1 clips failed"):
+        asyncio.run(rendering.render_batch(payload, job, tmp_path / "cache", lambda: observed.append(job["progress"])))
+    assert observed == sorted(observed)
+    assert len(job["output_files"]) == 2
+    assert job["result"]["batch"] == {"processed": 3, "saved": 2, "total": 3, "current": 3, "clip_progress": 100}
+
+
+def test_batch_progress_keeps_its_position_during_section_retry(tmp_path, monkeypatch, media_boundary):
+    monkeypatch.setattr(rendering, "prepare_source", AsyncMock(return_value=({"duration": 30}, [])))
+    monkeypatch.setattr(rendering, "get_stream_durations", Mock(return_value={"video": 3.25}))
+    job = {"id": "batch_retry"}
+    progress = []
+    download = rendering.asyncio.create_subprocess_exec
+    encoder = media_boundary[1]
+    async def record_download(*args, **kwargs):
+        progress.append(job["progress"])
+        return await download(*args, **kwargs)
+    def retry_encode(**kwargs):
+        progress.append(job["progress"])
+        if len(progress) == 2:
+            raise rendering.IncompleteRenderError("Fixture truncated section")
+        encoder(**kwargs)
+    monkeypatch.setattr(rendering.asyncio, "create_subprocess_exec", record_download)
+    monkeypatch.setattr(rendering, "cut_clip", retry_encode)
+    asyncio.run(rendering.render_batch({"url": clip_payload()["url"], "clips": [clip_payload()]},
+                                       job, tmp_path / "cache"))
+    assert len(progress) == 4
+    assert progress == sorted(progress)
 
 
 def test_render_uses_edited_caption_text_without_mutating_shared_cues(tmp_path, monkeypatch, media_boundary):
@@ -220,7 +271,8 @@ def test_make_uses_same_render_path_without_paid_analysis(tmp_path, monkeypatch)
     prepare = AsyncMock(return_value=({"title": "Source", "duration": 50}, [{"start": 0, "end": 50, "text": "Source text"}]))
     monkeypatch.setattr(rendering, "prepare_source", prepare)
     monkeypatch.setattr(rendering, "extract_ranked_scenes", Mock(return_value=[{"title": "Chosen", "start": 1.25, "end": 20.5}]))
-    async def preview_before_render(payload, job, cache, cues):
+    monkeypatch.setattr(rendering, "get_stream_durations", Mock(return_value={"video": 19.25, "audio": 19.25}))
+    async def preview_before_render(payload, job, cache, cues, *, progress_range):
         assert job["result"]["hooks"][0]["title"] == "Chosen"
         assert job["result"]["url"] == "https://example.com/video"
         assert job["result"]["hooks"][0]["duration"] == "19.2s"
@@ -241,6 +293,7 @@ def test_make_uses_same_render_path_without_paid_analysis(tmp_path, monkeypatch)
 
 
 def test_make_continues_after_failed_clip_and_checkpoints_each_outcome(tmp_path, monkeypatch):
+    monkeypatch.setattr(rendering, "get_stream_durations", Mock(return_value={"video": 5, "audio": 5}))
     prepare = AsyncMock(return_value=({"title": "Source", "duration": 60}, []))
     monkeypatch.setattr(rendering, "prepare_source", prepare)
     hooks = [{"title": str(i), "start": i * 10, "end": i * 10 + 5} for i in range(3)]

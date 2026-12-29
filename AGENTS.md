@@ -6,7 +6,7 @@ In the full Hooky workspace, read [the shared guide](../AGENTS.md) once and use 
 
 Follow [TODO.md](TODO.md) for the shared capability backlog and acceptance cases. Studio and standalone Android should support the same core import, selection, caption-editing, framing and export outcomes. Track differences explicitly. Android must remain usable without the engine. Reuse cross-platform test inputs and compare exported artifacts when implementations differ.
 
-OpusClip is a product reference. Use its official feature descriptions to identify useful workflows. Create original UI, copy and assets. Treat vendor performance claims as unverified. A milestone is complete only when its user workflow and checks pass. Keep benchmark limits visible and leave final PR merging to the owner.
+OpusClip is a product reference. Use its official feature descriptions to identify useful workflows. Create original UI, copy and assets. Treat vendor performance claims as unverified. A milestone is complete only when its user workflow and checks pass. Keep benchmark limits visible. The owner authorized merging verified work and continuing through the shared TODO list.
 
 ## Trace the right path
 
