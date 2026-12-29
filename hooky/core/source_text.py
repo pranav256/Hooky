@@ -103,6 +103,8 @@ def sidecar_caption_file(video: Path) -> Path | None:
         video.with_suffix(".srt"),
         video.with_name(video.stem + ".en.vtt"),
         video.with_name(video.stem + ".en.srt"),
+        video.with_name(video.stem + ".en-orig.vtt"),
+        video.with_name(video.stem + ".en-orig.srt"),
     ]
     return next((candidate for candidate in candidates if candidate.exists()), None)
 

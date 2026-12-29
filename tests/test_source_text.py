@@ -2,9 +2,37 @@
 from pathlib import Path
 
 from hooky.core.highlights import _build_prompt
-from hooky.core.source_text import caption_words, parse_caption_file
+from hooky.core.source_text import caption_words, parse_caption_file, sidecar_caption_file
 from hooky.core.source_text import apply_caption_edits, validate_caption_edits
 import pytest
+
+
+@pytest.mark.parametrize("suffix", [
+    ".vtt", ".srt", ".en.vtt", ".en.srt", ".en-orig.vtt", ".en-orig.srt",
+])
+def test_sidecar_captions_are_found_without_renaming(tmp_path: Path, suffix: str) -> None:
+    video = tmp_path / "interview.video.mp4"
+    captions = video.with_suffix(suffix)
+    captions.write_text("captions", encoding="utf-8")
+
+    assert sidecar_caption_file(video) == captions
+
+
+@pytest.mark.parametrize("suffix", [".vtt", ".srt", ".en.vtt", ".en.srt"])
+def test_existing_sidecar_priority_is_preserved(tmp_path: Path, suffix: str) -> None:
+    video = tmp_path / "interview.mp4"
+    video.with_suffix(".en-orig.vtt").write_text("automatic captions", encoding="utf-8")
+    preferred = video.with_suffix(suffix)
+    preferred.write_text("corrected captions", encoding="utf-8")
+
+    assert sidecar_caption_file(video) == preferred
+
+
+def test_sidecar_lookup_ignores_other_videos_and_languages(tmp_path: Path) -> None:
+    (tmp_path / "other.en-orig.vtt").write_text("captions", encoding="utf-8")
+    (tmp_path / "interview.fr.vtt").write_text("captions", encoding="utf-8")
+
+    assert sidecar_caption_file(tmp_path / "interview.mp4") is None
 
 
 def test_parse_vtt_to_timestamped_text(tmp_path: Path) -> None:
