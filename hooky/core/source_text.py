@@ -165,7 +165,23 @@ def validate_caption_edits(value: object) -> list[dict]:
     return edits
 
 
-def apply_caption_edits(captions: list[dict], edits: list[dict]) -> list[dict]:
+def validate_caption_track(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("Caption track needs its original source and edited captions.")
+    source = validate_caption_edits(value.get("source"))
+    cues = validate_caption_edits(value.get("cues"))
+    if not source or not cues:
+        raise ValueError("Caption track must contain original and edited captions.")
+    return {"source": source, "cues": cues}
+
+
+def apply_caption_edits(captions: list[dict], edits: list[dict], track: dict | None = None) -> list[dict]:
+    if track is not None:
+        track = validate_caption_track(track)
+        original = {(cue["start"], cue["end"], cue["text"].strip()) for cue in captions}
+        if edits or any((cue["start"], cue["end"], cue["text"]) not in original for cue in track["source"]):
+            raise ValueError("A caption edit no longer matches this source. Analyze it again before exporting.")
+        return sorted(track["cues"], key=lambda cue: (cue["start"], cue["end"]))
     replacements = {(edit["start"], edit["end"]): edit["text"]
                     for edit in validate_caption_edits(edits)}
     if not replacements.keys() <= {(cue["start"], cue["end"]) for cue in captions}:
@@ -175,14 +191,14 @@ def apply_caption_edits(captions: list[dict], edits: list[dict]) -> list[dict]:
 
 
 def caption_srt(captions: list[dict], start: float, end: float,
-                edits: list[dict] | None = None) -> str:
+                edits: list[dict] | None = None, track: dict | None = None) -> str:
     """Export validated captions on the selected clip's own timeline."""
     if (type(start) not in {int, float} or type(end) not in {int, float}
             or not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end):
         raise ValueError("Choose a valid clip start and end before saving captions.")
     cues = validate_caption_edits(captions)
-    if edits is not None:
-        cues = apply_caption_edits(cues, edits)
+    if edits is not None or track is not None:
+        cues = apply_caption_edits(cues, edits or [], track)
 
     def timestamp(milliseconds: int) -> str:
         seconds, millis = divmod(milliseconds, 1000)

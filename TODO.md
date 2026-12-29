@@ -27,21 +27,33 @@ Verification on December 29, 2026 passed 697 Python tests with 16 skips, 13 synt
 
 These checks used isolated synthetic data. Live AI, the reported YouTube download, full-storage behavior, process death while saving and cloud document providers remain unverified. Debug lint reports 22 warnings and one informational item. No signed Android release or product-quality comparison has been delivered.
 
-## Next milestones
+## Milestone 2
+
+Studio now supports caption split at the cursor, merge with the next phrase, per-caption source timing, 0.1-second shifts and one-step undo. Android already has these tools and remains unchanged in this milestone. Split timing is estimated from the text. A later text or timing edit clears the undo step.
+
+- [x] Keep original captions unchanged and validate edited tracks against their source.
+- [x] Preserve text and timing through browser recovery and named projects, including incomplete timing drafts.
+- [x] Apply the same caption track to SRT, draft renders, individual clips, batch clips and retries.
+- [x] Pass the caption workflows at 390, 768, 1440 and 1728px and verify a retimed caption in decoded MP4 frames.
+
+Local verification on December 29, 2026 passed 706 Python tests with 17 skips, all 14 synthetic FFmpeg tests, six Studio JavaScript tests, Python compilation and offline distributions. Website lint, typecheck, 13 tooling tests and the production build passed. All five paired browser groups passed. A focused caption rerun at all four widths also passed after reproducing and fixing two restoration failures. Timing now saves before a field loses focus, and restored invalid values keep their accessibility error marker. The wheel and source archive contain the exact current caption helper, Studio runtime and markup bytes.
+
+The browser suites use isolated fixtures. The media test verifies caption timing in a synthetic export. These checks do not establish live provider quality, physical-phone behavior or performance against a competing product. Hosted verification for the new revisions is recorded in the review PRs and shared handoff.
+
+## Remaining milestones
 
 | Order | Shared outcome | Acceptance |
 | --- | --- | --- |
-| 2 | Caption and trim editing parity | Bring Studio split, merge, timing adjustment and undo to the existing Android behavior. Compare reopened drafts and a fresh exported MP4 against the same caption cases. |
 | 3 | Better moment selection over long sources | Run the existing ten-source quality trial. Include a late story, repeated exchanges and a genuine no-match topic. Report keeper counts, missed moments, latency and provider usage. Preserve local fallback. |
 | 4 | Subject-aware reframing | Compare moving subjects, speaker changes, screen recordings and no-face inputs. Preserve manual crop and fit. Reject unexplained jumps and measure the added encode time. |
 | 5 | Predictable import and batch recovery | Reproduce link failure, interrupted download, process death and low-storage cases on isolated data. Keep finished clips playable, retry only unfinished work and report output counts truthfully. |
 | 6 | Reviewable release across surfaces | Verify a signed Android upgrade, engine distributions and paired website/browser checks at recorded commits. Update public claims to match evidence. |
 
-Milestones 2 through 6 remain proposed implementation work under the owner's product brief. Take them in order unless a verified failure blocks the current workflow. Scheduling, team accounts, dubbing and B-roll need separate validated use cases and provider budgets before implementation.
+Milestones 3 through 6 remain proposed implementation work under the owner's product brief. Take them in order unless a verified failure blocks the current workflow. Scheduling, team accounts, dubbing and B-roll need separate validated use cases and provider budgets before implementation.
 
 ## Delivery
 
-The milestone review PRs are [engine and Studio #2](https://github.com/pranav256/Hooky/pull/2), [Android #1](https://github.com/pranav256/hooky-android/pull/1) and [website #2](https://github.com/pranav256/hooky-website/pull/2). All are open for owner review. Hosted checks were pending at creation, with optional paired jobs skipped until compatible revision inputs are supplied.
+The milestone review PRs are [engine and Studio #2](https://github.com/pranav256/Hooky/pull/2), [Android #1](https://github.com/pranav256/hooky-android/pull/1) and [website #2](https://github.com/pranav256/hooky-website/pull/2). All are open for owner review. Milestone 1 passed hosted checks, including explicit paired browser and media runs. New revision outcomes belong in the PRs and shared handoff. Optional paired jobs may be skipped until compatible revision inputs are supplied.
 
 These PRs include earlier approved immersive UI, cover and recovery changes carried in the working trees. Android includes the existing offline speech dependency and version-5 storage migration. The SRT addition itself adds no dependency or schema change. Final merging and any public release remain separate.
 

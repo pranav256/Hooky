@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/static/studio-tailwind.css" />
     <link rel="stylesheet" href="/static/studio.css" />
     <script defer src="/static/lucide.min.js"></script>
+    <script defer src="/static/caption-tools.js"></script>
     <script defer src="/static/studio.js"></script>
     <script defer src="/static/covers.js"></script>
     <script defer src="/static/projects.js"></script>
@@ -574,7 +575,13 @@
                   <button id="caption-reset" type="button" onclick="resetCaptions()" disabled>Reset captions</button>
                   <button id="caption-download" type="button" onclick="downloadCaptions()" disabled>Save SRT</button>
                 </div>
+                <div class="caption-tools">
+                  <button id="caption-earlier" type="button" onclick="applyCaptionTool('earlier')" disabled aria-label="Shift all captions 0.1 seconds earlier">0.1s earlier</button>
+                  <button id="caption-later" type="button" onclick="applyCaptionTool('later')" disabled aria-label="Shift all captions 0.1 seconds later">0.1s later</button>
+                  <button id="caption-undo" type="button" onclick="undoCaptionChange()" disabled>Undo caption change</button>
+                </div>
                 <p id="caption-editor-help">Saved in this browser. Changes apply to previews and exports.</p>
+                <p id="caption-timing-help">Times use source seconds. Place the cursor inside a caption to split it. Split timing is estimated. Captions outside the clip are excluded from exports.</p>
                 <p id="caption-edit-status" role="status" aria-live="polite"></p>
                 <div
                   id="dialogue-lines-box"

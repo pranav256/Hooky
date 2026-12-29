@@ -34,7 +34,7 @@ from hooky.doctor import dependency_checks
 from hooky.desktop import open_path
 from hooky.core.subtitles import STYLES
 from hooky.core.utils import validate_video_url
-from hooky.core.source_text import caption_srt, validate_caption_edits
+from hooky.core.source_text import caption_srt, validate_caption_edits, validate_caption_track
 from hooky.web import projects
 from hooky.web.sources import LOCAL_SOURCE, MAX_UPLOAD_BYTES, VIDEO_SUFFIXES, local_source, probe_video
 from hooky.web.jobs import atomic_json, _redirected
@@ -638,8 +638,9 @@ async def delete_source(source_id: str):
 @app.post("/api/captions/export")
 async def export_captions(data: dict):
     try:
+        track = validate_caption_track(data["caption_track"]) if "caption_track" in data else None
         content = caption_srt(data.get("cues"), data.get("start"), data.get("end"),
-                              data.get("caption_edits", []))
+                              data.get("caption_edits", []), track)
     except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return Response(content, media_type="application/x-subrip; charset=utf-8",
@@ -671,6 +672,13 @@ def _clip_payload(data: dict, settings: dict[str, str] | None = None) -> dict:
     if "caption_edits" in data:
         try:
             payload["caption_edits"] = validate_caption_edits(data["caption_edits"])
+        except (ValueError, OverflowError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if "caption_track" in data:
+        try:
+            payload["caption_track"] = validate_caption_track(data["caption_track"])
+            if payload.get("caption_edits"):
+                raise ValueError("Reset old caption corrections before replacing the caption track.")
         except (ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
     return payload

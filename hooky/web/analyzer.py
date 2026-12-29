@@ -651,7 +651,7 @@ async def run_analysis_pipeline(url: str, job: dict, topic: str = "") -> dict[st
             job.update(status="completed", progress=100, step_number=5,
                        step=f"Found {len(hooks)} topic matches." if hooks else "No matching spoken moments found. Try a broader topic.")
             job["result"] = {"status": "success", "video_title": title, "video_id": video_id,
-                             "duration_fmt": format_timestamp(duration), "recommended_framing": auto_framing,
+                             "duration_fmt": format_timestamp(duration), "source_duration": duration, "recommended_framing": auto_framing,
                              "recommended_style": auto_style, "source_width": meta.get("width"), "source_height": meta.get("height"), "framing_reason": framing_reason,
                              "style_reason": style_reason, "topic": topic, "selection_mode": mode,
                              "notice": notice, "hooks": hooks}
@@ -807,6 +807,7 @@ For EACH moment, return valid JSON array:
             "video_title": title,
             "video_id": video_id,
             "duration_fmt": format_timestamp(duration),
+            "source_duration": duration,
             "source_width": meta.get("width"), "source_height": meta.get("height"),
             "recommended_framing": auto_framing,
             "recommended_style": auto_style,

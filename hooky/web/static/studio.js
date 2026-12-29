@@ -72,6 +72,7 @@ window.fetch = function (input, init) {
 // State management (starts clean with no preloaded video or fake hooks)
 let CURRENT_HOOKS = [];
 let currentSourceVideoTitle = "";
+let currentSourceDuration = Infinity;
 let currentAnalysisTopic = "", analysisNotice = "";
 let selectedHookId = null;
 let activeFramingMode = "auto";
@@ -177,6 +178,7 @@ function persistStudio() {
     crop_y: hook.crop_y ?? 0.5,
     export_selected: Boolean(hook.export_selected),
     caption_edits: hook.caption_edits || [],
+    ...(hook.caption_track ? { caption_track: hook.caption_track } : {}),
   })) : (selectedAnalysisId || currentProject ? window._restoredTiming || [] : []);
   if (CURRENT_HOOKS.length) window._restoredTiming = edits;
   updateProjectControls();
@@ -584,16 +586,43 @@ function updateSelectedHookDetails() {
   renderCaptionEditor();
 }
 
-function invalidCaptions(hook) {
-  return hook?.caption_edits?.some((edit) => !edit.text.trim() || edit.text.length > 1000);
+function editedCaptionCues(hook) {
+  if (hook?.caption_track) return hook.caption_track.cues;
+  const edits = new Map(hook?.caption_edits?.map(cue => [`${cue.start}:${cue.end}`, cue.text]));
+  return (hook?.cues || []).map(cue => ({ ...cue, text: edits.get(`${cue.start}:${cue.end}`) ?? cue.text }));
 }
+function captionValidationError(hook) {
+  const cues = editedCaptionCues(hook);
+  if (cues.some(cue => typeof cue.text !== "string" || !cue.text.trim() || cue.text.length > 1000 || cue.text.includes("\0")))
+    return "Enter caption text of 1 to 1000 characters before exporting, or reset the captions.";
+  if (cues.some(cue => !validCaptionCue(cue, currentSourceDuration)))
+    return "Each caption needs a valid start and end within the source video. End must be after start.";
+  if (cues.length > 200 || new Set(cues.map(cue => `${cue.start}:${cue.end}`)).size !== cues.length)
+    return "Use at most 200 captions with distinct start and end times.";
+  return "";
+}
+function invalidCaptions(hook) { return Boolean(captionValidationError(hook)); }
 
 function updateCaptionControls() {
   const hook = selectedHook(), locked = studioBusy() || sourceChanged();
-  document.getElementById("caption-reset").disabled = locked || !hook?.caption_edits?.length;
-  document.getElementById("caption-download").disabled = locked || captionExporting || !hook?.cues?.some(cue => cue.start < hook.end && cue.end > hook.start) || invalidCaptions(hook);
+  const cues = editedCaptionCues(hook), invalid = invalidCaptions(hook);
+  document.getElementById("caption-reset").disabled = locked || !(hook?.caption_edits?.length || hook?.caption_track);
+  document.getElementById("caption-download").disabled = locked || captionExporting || !cues.some(cue => cue.start < hook.end && cue.end > hook.start) || invalid;
   document.getElementById("draft-render-btn").disabled = locked || !hook || invalidCaptions(hook);
+  document.getElementById("caption-undo").disabled = locked || !hook?.captionUndo;
+  for (const [id, delta] of [["caption-earlier", -0.1], ["caption-later", 0.1]])
+    document.getElementById(id).disabled = locked || invalid || !shiftCaptionCues(cues, delta, currentSourceDuration);
+  document.querySelectorAll(".caption-phrase").forEach(row => updateCaptionActions(Number(row.dataset.index)));
   return locked;
+}
+function updateCaptionActions(index) {
+  const hook = selectedHook(), cues = editedCaptionCues(hook), field = document.getElementById(`caption-${index}`);
+  const locked = studioBusy() || sourceChanged() || invalidCaptions(hook);
+  const split = document.getElementById(`caption-split-${index}`), merge = document.getElementById(`caption-merge-${index}`);
+  if (split) split.disabled = locked || cues.length >= 200 || !field || field.dataset.composing === "true" ||
+    field.selectionStart !== field.selectionEnd || !splitCaptionCue(cues[index], field.selectionStart);
+  if (merge) merge.disabled = locked || Boolean(document.getElementById("caption-search").value.trim()) ||
+    !mergeCaptionCues(cues[index], cues[index + 1]);
 }
 
 function renderCaptionEditor() {
@@ -609,36 +638,113 @@ function renderCaptionEditor() {
     return;
   }
   const query = search.value.trim().toLowerCase(),
-    visible = clipCues.filter(({ text }) => text.toLowerCase().includes(query));
-  box.innerHTML = visible.map(({ start, text, index }) => `
-    <div class="caption-phrase">
-      <label for="caption-${index}">Caption at ${escapeHtml(formatSecondsToMMSS(start))} (${start.toFixed(3)}s)</label>
-      <textarea id="caption-${index}" rows="2" maxlength="1000" ${locked ? "disabled" : ""} aria-invalid="${!text.trim()}" aria-describedby="caption-edit-status" oninput="editCaption(${index}, this)">${escapeHtml(text)}</textarea>
+    cues = editedCaptionCues(hook),
+    visible = cues.map((cue, index) => ({ ...cue, index })).filter(({ text }) => text.toLowerCase().includes(query));
+  box.innerHTML = visible.map(({ start, end, text, index }) => `
+    <div class="caption-phrase" data-index="${index}">
+      <label for="caption-${index}">Caption ${index + 1} at ${Number.isFinite(start) ? start.toFixed(3) : "unset"}s</label>
+      <textarea id="caption-${index}" rows="2" maxlength="1000" ${locked ? "disabled" : ""} aria-invalid="${!text.trim()}" aria-describedby="caption-edit-status caption-timing-help" oninput="editCaption(${index}, this)" onselect="updateCaptionActions(${index})" onkeyup="updateCaptionActions(${index})" onclick="updateCaptionActions(${index})" onfocus="updateCaptionActions(${index})" oncompositionstart="this.dataset.composing='true';updateCaptionActions(${index})" oncompositionend="delete this.dataset.composing;updateCaptionActions(${index})">${escapeHtml(text)}</textarea>
+      <div class="caption-timing">
+        <label for="caption-start-${index}">Start (seconds)<input id="caption-start-${index}" type="number" min="0" step="0.001" value="${Number.isFinite(start) ? start : ""}" ${locked ? "disabled" : ""} aria-invalid="${!validCaptionCue(cues[index], currentSourceDuration)}" aria-describedby="caption-edit-status caption-timing-help" oninput="editCaptionTiming(${index}, 'start', this)" /></label>
+        <label for="caption-end-${index}">End (seconds)<input id="caption-end-${index}" type="number" min="0" step="0.001" value="${Number.isFinite(end) ? end : ""}" ${locked ? "disabled" : ""} aria-invalid="${!validCaptionCue(cues[index], currentSourceDuration)}" aria-describedby="caption-edit-status caption-timing-help" oninput="editCaptionTiming(${index}, 'end', this)" /></label>
+      </div>
+      <div class="caption-actions">
+        <button id="caption-split-${index}" type="button" onclick="applyCaptionTool('split', ${index})" aria-label="Split caption ${index + 1} at cursor" disabled>Split at cursor</button>
+        <button id="caption-merge-${index}" type="button" onclick="applyCaptionTool('merge', ${index})" aria-label="Merge caption ${index + 1} with next" title="Clear search to merge adjacent captions" disabled>Merge with next</button>
+      </div>
     </div>`).join("") || "No captions match your search. Clear the search to show this clip's captions.";
-  status.textContent = invalidCaptions(hook)
-    ? "Enter caption text before exporting, or reset the captions."
-    : `${visible.length} of ${clipCues.length} captions shown. ${hook.caption_edits?.length ? "Edits restored." : ""}`;
+  updateCaptionControls();
+  status.textContent = captionValidationError(hook) ||
+    `${visible.length} of ${cues.length} captions shown. ${hook.caption_edits?.length || hook.caption_track ? "Edits restored." : ""}`;
 }
 function editCaption(index, field) {
-  const hook = selectedHook(), cue = hook?.cues?.[index];
+  const hook = selectedHook(), cue = editedCaptionCues(hook)[index];
   if (!cue || field.disabled) return;
-  hook.caption_edits = (hook.caption_edits || []).filter((edit) => edit.start !== cue.start || edit.end !== cue.end);
-  if (field.value !== cue.text) hook.caption_edits.push({ start: cue.start, end: cue.end, text: field.value });
+  delete hook.captionUndo;
+  if (hook.caption_track) hook.caption_track.cues[index] = { ...cue, text: field.value };
+  else {
+    const original = hook.cues[index];
+    hook.caption_edits = (hook.caption_edits || []).filter(edit => edit.start !== original.start || edit.end !== original.end);
+    if (field.value !== original.text) hook.caption_edits.push({ start: original.start, end: original.end, text: field.value });
+  }
   field.setAttribute("aria-invalid", String(!field.value.trim()));
   const saved = persistStudio(), invalid = invalidCaptions(hook);
   document.getElementById("caption-edit-status").textContent = invalid
-    ? "Enter caption text before exporting, or reset the captions."
+    ? captionValidationError(hook)
     : saved ? "Caption changes saved in this browser. Export uses these edits." : "Caption changes kept for this session. Browser storage is unavailable.";
   updateCaptionControls();
   const alert = document.getElementById("studio-alert");
-  if (!invalid && alert.textContent.startsWith("Correct empty or oversized caption")) alert.classList.add("hidden");
+  if (!invalid && alert.textContent.startsWith("Correct caption text or timing")) alert.classList.add("hidden");
   wordIdx = 0;
   prepareSubtitles();
+}
+function editCaptionTiming(index, edge, field) {
+  const hook = selectedHook();
+  if (!hook || field.disabled || !["start", "end"].includes(edge)) return;
+  const cues = editedCaptionCues(hook).map(cue => ({ ...cue }));
+  cues[index][edge] = field.value === "" ? null : Number(field.value);
+  hook.caption_track = { source: hook.cues, cues };
+  hook.caption_edits = [];
+  delete hook.captionUndo;
+  const saved = persistStudio();
+  prepareSubtitles();
+  updateCaptionControls();
+  for (const name of ["start", "end"])
+    document.getElementById(`caption-${name}-${index}`).setAttribute("aria-invalid", String(!validCaptionCue(cues[index], currentSourceDuration)));
+  document.getElementById("caption-edit-status").textContent = captionValidationError(hook) ||
+    (saved ? "Caption timing saved in this browser." : "Caption timing kept for this session. Browser storage is unavailable.");
+}
+function applyCaptionTool(action, index) {
+  const hook = selectedHook();
+  if (!hook || studioBusy() || sourceChanged() || invalidCaptions(hook)) return;
+  const cues = editedCaptionCues(hook);
+  let updated, message;
+  if (action === "split") {
+    const field = document.getElementById(`caption-${index}`);
+    if (!field || field.dataset.composing === "true" || field.selectionStart !== field.selectionEnd || cues.length >= 200) return;
+    const pair = splitCaptionCue(cues[index], field.selectionStart);
+    if (!pair) return;
+    updated = [...cues.slice(0, index), ...pair, ...cues.slice(index + 1)];
+    message = "Caption split. Check the estimated timing.";
+  } else if (action === "merge") {
+    if (document.getElementById("caption-search").value.trim()) return;
+    const merged = mergeCaptionCues(cues[index], cues[index + 1]);
+    if (!merged) return;
+    updated = [...cues.slice(0, index), merged, ...cues.slice(index + 2)];
+    message = "Captions merged.";
+  } else if (action === "earlier" || action === "later") {
+    updated = shiftCaptionCues(cues, action === "earlier" ? -0.1 : 0.1, currentSourceDuration);
+    message = `All captions moved 0.1 seconds ${action}.`;
+  }
+  if (!updated) return;
+  hook.captionUndo = { edits: hook.caption_edits || [], track: hook.caption_track };
+  hook.caption_track = { source: hook.cues, cues: updated };
+  hook.caption_edits = [];
+  const saved = persistStudio();
+  prepareSubtitles();
+  renderCaptionEditor();
+  document.getElementById("caption-edit-status").textContent = message +
+    (saved ? " Saved in this browser." : " Kept for this session. Browser storage is unavailable.");
+  (document.getElementById(`caption-${index ?? 0}`) || document.getElementById("caption-search")).focus();
+}
+function undoCaptionChange() {
+  const hook = selectedHook();
+  if (!hook?.captionUndo || studioBusy() || sourceChanged()) return;
+  hook.caption_edits = hook.captionUndo.edits;
+  if (hook.captionUndo.track) hook.caption_track = hook.captionUndo.track;
+  else delete hook.caption_track;
+  delete hook.captionUndo;
+  persistStudio();
+  prepareSubtitles();
+  renderCaptionEditor();
+  document.getElementById("caption-edit-status").textContent = "Caption change undone.";
+  document.getElementById("caption-search").focus();
 }
 async function downloadCaptions() {
   const hook = selectedHook();
   if (!hook || studioBusy() || sourceChanged() || captionExporting || invalidCaptions(hook)) return;
-  const payload = JSON.stringify({start: hook.start, end: hook.end, cues: hook.cues, caption_edits: hook.caption_edits || []});
+  const payload = JSON.stringify({start: hook.start, end: hook.end, cues: hook.cues, caption_edits: hook.caption_edits || [],
+    ...(hook.caption_track ? { caption_track: hook.caption_track } : {})});
   const status = document.getElementById("caption-edit-status");
   captionExporting = true;
   updateCaptionControls();
@@ -669,13 +775,15 @@ function resetCaptions() {
   const hook = selectedHook();
   if (!hook || studioBusy() || sourceChanged()) return;
   hook.caption_edits = [];
+  delete hook.caption_track;
+  delete hook.captionUndo;
   persistStudio();
   wordIdx = 0;
   prepareSubtitles();
   renderCaptionEditor();
   document.getElementById("caption-edit-status").textContent = "Original captions restored.";
   const alert = document.getElementById("studio-alert");
-  if (alert.textContent.startsWith("Correct empty or oversized caption")) alert.classList.add("hidden");
+  if (alert.textContent.startsWith("Correct caption text or timing")) alert.classList.add("hidden");
   document.getElementById("caption-search").focus();
 }
 
@@ -694,12 +802,10 @@ function prepareSubtitles() {
 
   const style =
     activeSubtitleMode === "auto" ? autoDetectedStyle : activeSubtitleMode;
-  const edits = new Map(hook.caption_edits?.map(({start, end, text}) => [`${start}:${end}`, text]));
-  hook.cues?.forEach((cue, index) => {
-    if (cue.end <= hook.start || cue.start >= hook.end) return;
-    const text = edits.get(`${cue.start}:${cue.end}`) ?? cue.text;
-    clipCues.push({ index, start: cue.start, text });
-    previewWords.push(...(text.match(/\S+/g) || []));
+  editedCaptionCues(hook).forEach((cue, index) => {
+    if (!validCaptionCue(cue) || cue.end <= hook.start || cue.start >= hook.end) return;
+    clipCues.push({ ...cue, index });
+    previewWords.push(...(cue.text.match(/\S+/g) || []));
   });
   if (!previewWords.length) {
     previewWords = hook.words?.length ? hook.words : (hook.title || "Hooky clip").toUpperCase().split(/\s+/);
@@ -958,7 +1064,7 @@ function updateJobControls() {
   document.getElementById("clip-topic").disabled = jobStarting || sourceUploading || Boolean(activeJobId) || projectLoading;
   document.querySelectorAll(".studio-overrides button, .hook-select, #timing-start, #timing-end").forEach((control) => { control.disabled = projectLoading; });
   updateProjectControls();
-  document.querySelectorAll(".caption-phrase textarea").forEach((field) => { field.disabled = busy || changedSource; });
+  document.querySelectorAll(".caption-phrase textarea, .caption-phrase input").forEach((field) => { field.disabled = busy || changedSource; });
   updateCaptionControls();
   document
     .querySelectorAll("[data-export-hook]")
@@ -1098,6 +1204,7 @@ function hydrateAnalysis(job, restoreEdits = false) {
     ? job.result.hooks.slice(0, 100).map((hook) => ({ ...hook }))
     : [];
   currentSourceVideoTitle = job.result?.video_title || "";
+  currentSourceDuration = Number.isFinite(job.result?.source_duration) && job.result.source_duration > 0 ? job.result.source_duration : Infinity;
   if (!currentProject && !document.getElementById("project-name").value)
     document.getElementById("project-name").value = currentSourceVideoTitle.slice(0, 100);
   currentAnalysisTopic = job.result?.topic || job.request?.topic || "";
@@ -1122,6 +1229,7 @@ function hydrateAnalysis(job, restoreEdits = false) {
         caption_edits: times ? edits.filter(cue => Number.isFinite(cue?.start) && Number.isFinite(cue.end) &&
           typeof cue.text === "string" && cue.text.length <= 1000 && !cue.text.includes("\0") &&
           times.has(`${cue.start}:${cue.end}`)) : [],
+        ...(restoreCaptionTrack(edit.caption_track, hook.cues) ? { caption_track: restoreCaptionTrack(edit.caption_track, hook.cues) } : {}),
       });
     }
   }
@@ -1464,7 +1572,8 @@ function selectedClipPayload(hook) {
     style: activeSubtitleMode === "auto" ? autoDetectedStyle : activeSubtitleMode,
     framing: activeFramingMode === "auto" ? autoDetectedFraming : activeFramingMode,
     crop_x: hook.crop_x ?? 0.5, crop_y: hook.crop_y ?? 0.5,
-    ...(hook.caption_edits?.length ? { caption_edits: hook.caption_edits } : {}) };
+    ...(hook.caption_edits?.length ? { caption_edits: hook.caption_edits } : {}),
+    ...(hook.caption_track ? { caption_track: hook.caption_track } : {}) };
 }
 async function renderSelectedClips() {
   if (!applyTiming()) return;
@@ -1509,8 +1618,8 @@ async function renderSingleHookById(hookId) {
   if (invalidCaptions(hook)) {
     document.getElementById("caption-search").value = "";
     selectHook(hook.id);
-    appendConsoleLog("[error] Correct empty or oversized caption text before exporting, or reset captions.");
-    document.querySelector('#dialogue-lines-box textarea[aria-invalid="true"]')?.focus();
+    appendConsoleLog("[error] Correct caption text or timing before exporting, or reset captions.");
+    document.querySelector('#dialogue-lines-box [aria-invalid="true"]')?.focus();
     return;
   }
   await startJob("render_clip", "/api/jobs/render_clip", {
@@ -1568,6 +1677,7 @@ async function retryJob(job) {
     framing: job.framing || "fit",
     style: job.style || "gold",
     ...(job.caption_edits ? { caption_edits: job.caption_edits } : {}),
+    ...(job.caption_track ? { caption_track: job.caption_track } : {}),
   });
 }
 window.addEventListener("pagehide", () => {

@@ -80,6 +80,29 @@ def test_stale_caption_edits_fail_before_downloading(tmp_path, media_boundary):
     assert media_boundary[0] == []
 
 
+def test_render_uses_retimed_track_and_rejects_stale_source_before_download(tmp_path, monkeypatch, media_boundary):
+    cues = [{"start": 10, "end": 14, "text": "Before"}]
+    track = {"source": cues, "cues": [{"start": 11, "end": 12, "text": "After split"},
+                                       {"start": 12, "end": 13, "text": "Café 😊"}]}
+    words = Mock(wraps=rendering.caption_words)
+    monkeypatch.setattr(rendering, "caption_words", words)
+    payload = {**clip_payload(), "caption_track": track}
+    asyncio.run(rendering.render_clip(payload, {"id": "track"}, tmp_path / "cache", cues))
+    rendered = words.call_args.args[0]
+    assert [cue["text"] for cue in rendered] == ["After split", "Café 😊"]
+    assert rendered[0]["start"] == pytest.approx(0.65)
+    assert rendered[1]["end"] == pytest.approx(2.65)
+    assert cues[0]["text"] == "Before"
+    media_boundary[0].clear()
+    with pytest.raises(ValueError, match="no longer matches"):
+        asyncio.run(rendering.render_clip(payload, {"id": "stale"}, tmp_path / "stale",
+                                         [{**cues[0], "text": "Changed source"}]))
+    assert media_boundary[0] == []
+    with pytest.raises(ValueError, match="source duration"):
+        asyncio.run(rendering.render_clip({**payload, "end": 11.5, "source_duration": 12},
+                    {"id": "outside"}, tmp_path / "outside", cues))
+
+
 def test_fractional_offsets_overlap_captions_and_unique_atomic_outputs(tmp_path, monkeypatch, media_boundary):
     commands, encoder = media_boundary
     ass = Mock(return_value="ASS test")

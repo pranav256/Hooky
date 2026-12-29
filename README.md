@@ -73,6 +73,10 @@ Open **Cover Studio** from a finished clip to choose a frame, adjust the horizon
 
 Source captions supply subtitle timing when available; Whisper transcription is the fallback. Topic search belongs to **Detect hooks**, not **Run pipeline**. If Gemini is unavailable during topic search, word-matching results are labeled; no matches produce an empty result.
 
+In **Edit captions**, place the cursor inside a phrase and choose **Split at cursor**, or use **Merge with next** to join adjacent phrases. Clear the caption search before merging. Split timing is estimated from the text. Adjust each caption's start and end in source seconds, or move all captions by 0.1 seconds. **Undo caption change** reverses the last split, merge or shift. Typing another text or timing edit clears that undo step. **Reset captions** restores the source captions.
+
+**Save SRT** downloads the current text and timing for the selected clip, with timestamps starting at zero. Captions outside the clip are excluded. The MP4 uses the same edits with the chosen styling. These tools work locally without another AI request.
+
 ### Keep the edit
 
 Use **Save project** to keep the source, moments, timing, crop positions, caption corrections, topic, and framing choices. **Save project** updates the open project; **Save as new** keeps a separate copy. Reopen a project to continue without another Gemini analysis.

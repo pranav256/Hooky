@@ -3,7 +3,7 @@ import copy
 import pytest
 from fastapi.testclient import TestClient
 
-from hooky.core.source_text import caption_srt
+from hooky.core.source_text import apply_caption_edits, caption_srt
 from hooky.web.server import app, get_web_token
 
 
@@ -34,6 +34,45 @@ def test_srt_keeps_multiline_text_without_blank_block_injection():
     assert caption_srt([{"start": 0, "end": 1, "text": " First\r\n\r\nSecond "}], 0, 1).endswith(
         "First\r\nSecond\r\n\r\n"
     )
+
+
+def test_srt_uses_retimed_caption_track_without_mutating_originals():
+    cues = [{"start": 0.5, "end": 2, "text": "Original café"},
+            {"start": 2.5, "end": 4, "text": "Second line"}]
+    track = {"source": copy.deepcopy(cues), "cues": [
+        {"start": 0.9, "end": 1.5, "text": "Café 😊"},
+        {"start": 1.5, "end": 3.5, "text": "你好\nSecond line"}]}
+    before = copy.deepcopy((cues, track))
+    assert apply_caption_edits(cues, [], track) == track["cues"]
+    assert caption_srt(cues, 1, 3, [], track) == (
+        "1\r\n00:00:00,000 --> 00:00:00,500\r\nCafé 😊\r\n\r\n"
+        "2\r\n00:00:00,500 --> 00:00:02,000\r\n你好\r\nSecond line\r\n\r\n")
+    assert (cues, track) == before
+
+
+def test_srt_api_uses_caption_track_and_rejects_stale_source_text():
+    client = TestClient(app, headers={"X-Hooky-Token": get_web_token()})
+    cue = {"start": 0, "end": 2, "text": "Before"}
+    payload = {"start": 0, "end": 2, "cues": [cue], "caption_track": {
+        "source": [cue], "cues": [{"start": 0.5, "end": 1, "text": "After"}]}}
+    response = client.post("/api/captions/export", json=payload)
+    assert response.status_code == 200
+    assert b"00:00:00,500 --> 00:00:01,000" in response.content
+    assert b"After" in response.content and b"Before" not in response.content
+    payload["caption_track"]["source"] = [{**cue, "text": "Stale source"}]
+    assert client.post("/api/captions/export", json=payload).status_code == 400
+
+
+@pytest.mark.parametrize("track", [False, {}, {"source": [], "cues": []},
+    {"source": [{"start": 0, "end": 2, "text": "Before"}], "cues": [
+        {"start": 0, "end": 1, "text": "A"}, {"start": 0, "end": 1, "text": "B"}]},
+    {"source": [{"start": 0, "end": 2, "text": "Before"}], "cues": [
+        {"start": -1, "end": 1, "text": "Invalid"}]}])
+def test_caption_track_validation_rejects_invalid_requests(track):
+    client = TestClient(app, headers={"X-Hooky-Token": get_web_token()})
+    response = client.post("/api/captions/export", json={"start": 0, "end": 2,
+        "cues": [{"start": 0, "end": 2, "text": "Before"}], "caption_track": track})
+    assert response.status_code == 400
 
 
 @pytest.mark.parametrize("start,end", [(True, 2), (0, False), (-1, 2), (2, 2), (3, 2), (0, float("inf")), (float("nan"), 1), ("0", 1)])

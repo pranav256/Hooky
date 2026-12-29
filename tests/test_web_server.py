@@ -748,6 +748,29 @@ def project_payload():
     }}
 
 
+def test_caption_track_round_trips_projects_and_render_requests(project_payload):
+    hook = project_payload["studio"]["hooks"][0]
+    hook["caption_edits"] = []
+    track = {"source": hook["cues"], "cues": [
+        {"start": 1.25, "end": 2, "text": "Split café"},
+        {"start": 2, "end": 4.5, "text": "你好"}]}
+    hook["caption_track"] = track
+    project_payload["studio"]["source_duration"] = 20
+    created = client.post("/api/projects", json=project_payload)
+    assert created.status_code == 200
+    reopened = client.get("/api/projects/" + created.json()["id"]).json()
+    assert reopened["studio"]["hooks"][0]["caption_track"] == track
+    assert reopened["studio"]["source_duration"] == 20
+    rendered = client.post("/api/jobs/render_clip", json={"url": "https://example.com/video",
+        "start": 1.5, "end": 12.5, "caption_track": track})
+    assert rendered.status_code == 200
+    assert server._job_manager().jobs[rendered.json()["job_id"]]["request"]["caption_track"] == track
+    hook["caption_track"] = {**track, "source": [{**hook["cues"][0], "text": "Stale"}]}
+    assert client.post("/api/projects", json=project_payload).status_code == 400
+    hook["caption_track"] = {**track, "cues": [{"start": 19, "end": 21, "text": "Outside"}]}
+    assert client.post("/api/projects", json=project_payload).status_code == 400
+
+
 def test_projects_survive_history_cleanup_and_server_reopen(project_payload, monkeypatch):
     created = client.post("/api/projects", json=project_payload)
     assert created.status_code == 200

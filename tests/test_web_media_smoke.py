@@ -288,6 +288,34 @@ def test_cancelled_render_never_publishes_staged_output(tmp_path, monkeypatch, l
     assert not list(outputs.rglob("*.mp4")), "Cancelled work must not publish a completed staged artifact"
 
 
+def test_retimed_captions_are_burned_only_in_the_edited_interval(tmp_path, monkeypatch, local_media):
+    from hooky.web import rendering
+    from hooky.web.sources import probe_video
+
+    outputs = tmp_path / "output"
+    monkeypatch.setattr(rendering, "OUTPUT_DIR", outputs)
+    intercept_download(monkeypatch, rendering, local_media)
+    cues = [{"start": 0, "end": 3, "text": "Original caption"}]
+    track = {"source": cues, "cues": [{"start": 1.2, "end": 1.8, "text": "Edited caption"}]}
+    payload = {"url": "https://www.youtube.com/watch?v=fixture0001", "start": 0.75, "end": 2.75,
+               "style": "clean", "framing": "center", "title": "Retimed captions", "caption_track": track}
+    cache = tmp_path / "cache"
+    relative = asyncio.run(rendering.render_clip(payload, {"id": "track-smoke"}, cache, cues))
+    output = outputs / relative
+    assert probe_video(output)["duration"] == pytest.approx(2, abs=0.1)
+    counts = []
+    for time in (0.15, 0.65, 1.4):
+        pixels = subprocess.run([
+            "ffmpeg", "-v", "error", "-ss", str(time), "-i", str(output), "-frames:v", "1",
+            "-vf", "crop=1080:400:0:1100,scale=270:100", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ], check=True, capture_output=True, timeout=15).stdout
+        counts.append(sum(red > 100 and green > 100 for red, green in zip(pixels[::3], pixels[1::3])))
+    assert counts[1] > 20, "Edited caption did not appear at its shifted timestamp"
+    assert counts[0] < 5 and counts[2] < 5, "Original or mistimed captions remain outside the edited interval"
+    ass = next(cache.glob("*.ass")).read_text(encoding="utf-8")
+    assert "Edited" in ass and "Original" not in ass
+
+
 def test_cover_styles_export_real_portrait_pngs(local_media):
     from io import BytesIO
     from PIL import Image

@@ -38,8 +38,10 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
     if payload.get("source_duration") and end > payload["source_duration"] + 0.05:
         raise ValueError("Clip end exceeds the source duration. Adjust its timing.")
     source_title = source_title or "Video"
-    if payload.get("caption_edits"):
-        cues = apply_caption_edits(cues, payload["caption_edits"])
+    if payload.get("caption_edits") or payload.get("caption_track"):
+        cues = apply_caption_edits(cues, payload.get("caption_edits", []), payload.get("caption_track"))
+        if payload.get("source_duration") and any(cue["end"] > payload["source_duration"] for cue in cues):
+            raise ValueError("Caption end exceeds the source duration. Adjust its timing.")
     clean_name = re.sub(r"[^\w-]", "_", title.lower())[:32].strip("_") or "clip"
     identity = hashlib.sha256(f"{url}:{start}:{end}".encode()).hexdigest()[:16]
     downloaded_start = math.floor(start)
