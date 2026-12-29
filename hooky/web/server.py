@@ -14,11 +14,11 @@ import shutil
 import subprocess
 from uuid import uuid4
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from contextlib import asynccontextmanager
 from urllib.parse import quote, unquote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -34,7 +34,7 @@ from hooky.doctor import dependency_checks
 from hooky.desktop import open_path
 from hooky.core.subtitles import STYLES
 from hooky.core.utils import validate_video_url
-from hooky.core.source_text import validate_caption_edits
+from hooky.core.source_text import caption_srt, validate_caption_edits
 from hooky.web import projects
 from hooky.web.sources import LOCAL_SOURCE, MAX_UPLOAD_BYTES, VIDEO_SUFFIXES, local_source, probe_video
 from hooky.web.jobs import atomic_json, _redirected
@@ -512,6 +512,24 @@ async def download_all_outputs():
                         background=BackgroundTask(destination.unlink, missing_ok=True))
 
 
+@app.get("/api/cover")
+def output_cover(path: str, title: str = Query("", max_length=38),
+                 style: Literal["bold", "script", "print"] = "bold",
+                 x: int = Query(50, ge=0, le=100), time: float = Query(0, ge=0, le=86400),
+                 job_id: str | None = None):
+    from hooky.web import covers
+
+    root = _output_root(job_id)
+    video = root / path
+    if Path(path).is_absolute() or ".." in Path(path).parts or not _public_output(video, root):
+        raise HTTPException(status_code=404, detail="Clip not found")
+    try:
+        png = covers.render_cover(video, time, title, style, x)
+    except RuntimeError:
+        raise HTTPException(status_code=422, detail="Could not read this frame. Choose an earlier time.") from None
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/outputs/{filepath:path}")
 async def serve_output_file(filepath: str, job_id: str | None = None):
     root = _output_root(job_id)
@@ -615,6 +633,18 @@ async def delete_source(source_id: str):
         raise HTTPException(status_code=404, detail="Local video not found.")
     shutil.rmtree(folder)
     return {"status": "deleted"}
+
+
+@app.post("/api/captions/export")
+async def export_captions(data: dict):
+    try:
+        content = caption_srt(data.get("cues"), data.get("start"), data.get("end"),
+                              data.get("caption_edits", []))
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return Response(content, media_type="application/x-subrip; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="hooky-captions.srt"',
+                             "Cache-Control": "no-store"})
 
 
 def _clip_payload(data: dict, settings: dict[str, str] | None = None) -> dict:

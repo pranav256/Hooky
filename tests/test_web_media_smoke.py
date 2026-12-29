@@ -286,3 +286,20 @@ def test_cancelled_render_never_publishes_staged_output(tmp_path, monkeypatch, l
     asyncio.run(cancel_before_publish())
     assert list((tmp_path / "cache").glob("reel_*.mp4")), "The encoder must have produced a real staged artifact"
     assert not list(outputs.rglob("*.mp4")), "Cancelled work must not publish a completed staged artifact"
+
+
+def test_cover_styles_export_real_portrait_pngs(local_media):
+    from io import BytesIO
+    from PIL import Image
+    from hooky.web.covers import render_cover
+
+    for style, color in [("bold", (255, 180, 139)), ("script", (255, 186, 223)), ("print", (255, 235, 206))]:
+        png = render_cover(local_media, 1, "A different angle", style, 25)
+        with Image.open(BytesIO(png)) as image:
+            assert image.format == "PNG" and image.size == (1080, 1920)
+            assert any(rgb == color for _, rgb in image.getcolors(1080 * 1920))
+            if style == "bold":
+                red, green, blue = image.getpixel((0, 0))
+                assert blue > max(red, green) * 2, "Bold covers must retain the photo's color"
+    with pytest.raises(RuntimeError):
+        render_cover(local_media, 90, "Missing frame", "bold", 50)

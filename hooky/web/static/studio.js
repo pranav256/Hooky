@@ -88,6 +88,7 @@ let isPlaying = false;
 let wordIdx = 0;
 let clipCues = [], previewWords = [], previewWord;
 let captionTimer = null;
+let captionExporting = false;
 let envFormBaseline = {};
 let envDraftOperations = [],
   envEditorDirty = false;
@@ -122,6 +123,8 @@ let outputsLoading = false,
   doctorReady = false,
   onboardingDismissed = false;
 let outputPlayerTrigger = null;
+let outputReviewFiles = [];
+let outputReviewCurrent = null;
 const ENV_FIELDS = {
   GEMINI_API_KEY: "env-gemini-key",
   GEMINI_MODEL: "env-gemini-model",
@@ -328,7 +331,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }),
     );
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeActivePlayer();
+    if (event.key === "Escape" && !document.getElementById("cover-studio").open) closeActivePlayer();
     if (
       (event.ctrlKey || event.metaKey) &&
       event.key === "Enter" &&
@@ -588,6 +591,7 @@ function invalidCaptions(hook) {
 function updateCaptionControls() {
   const hook = selectedHook(), locked = studioBusy() || sourceChanged();
   document.getElementById("caption-reset").disabled = locked || !hook?.caption_edits?.length;
+  document.getElementById("caption-download").disabled = locked || captionExporting || !hook?.cues?.some(cue => cue.start < hook.end && cue.end > hook.start) || invalidCaptions(hook);
   document.getElementById("draft-render-btn").disabled = locked || !hook || invalidCaptions(hook);
   return locked;
 }
@@ -631,6 +635,36 @@ function editCaption(index, field) {
   wordIdx = 0;
   prepareSubtitles();
 }
+async function downloadCaptions() {
+  const hook = selectedHook();
+  if (!hook || studioBusy() || sourceChanged() || captionExporting || invalidCaptions(hook)) return;
+  const payload = JSON.stringify({start: hook.start, end: hook.end, cues: hook.cues, caption_edits: hook.caption_edits || []});
+  const status = document.getElementById("caption-edit-status");
+  captionExporting = true;
+  updateCaptionControls();
+  status.textContent = "Preparing SRT captions…";
+  try {
+    const response = await fetch("/api/captions/export", {method: "POST", headers: {"Content-Type": "application/json"}, body: payload, signal: AbortSignal.timeout(15000)});
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === "string" ? error.detail : "Could not prepare captions. Try again.");
+    }
+    const url = URL.createObjectURL(await response.blob()), link = document.createElement("a");
+    link.href = url;
+    link.download = "hooky-captions.srt";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (selectedHook() === hook) status.textContent = "SRT download started. Timestamps start at the beginning of this clip.";
+  } catch (error) {
+    if (selectedHook() === hook) status.textContent = error.message || "Could not prepare captions. Your edits are kept.";
+  } finally {
+    captionExporting = false;
+    updateCaptionControls();
+  }
+}
+
 function resetCaptions() {
   const hook = selectedHook();
   if (!hook || studioBusy() || sourceChanged()) return;
@@ -1130,6 +1164,15 @@ async function finishJob(job) {
       clips.textContent = "View clips";
       clips.onclick = () => switchTab("gallery");
       alert.append(folder, clips);
+      if (job.output_file && !(job.output_files?.length > 1)) {
+        const edit = document.createElement("button");
+        edit.textContent = "Edit cover";
+        edit.setAttribute("aria-haspopup", "dialog");
+        edit.onclick = () => openCoverStudio({
+          name: job.output_file.split("/").pop(), rel_path: job.output_file,
+        }, job.id);
+        alert.append(edit);
+      }
     }
     alert.classList.remove("hidden");
   }
@@ -1907,6 +1950,14 @@ window.addEventListener("beforeunload", (event) => {
 
 // ==================== GALLERY & OUTPUTS ====================
 
+const clipThumbnails = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting) continue;
+    clipThumbnails.unobserve(target);
+    target.src = target.dataset.src;
+  }
+});
+
 async function loadOutputs() {
   if (outputsLoading) return;
   outputsLoading = true;
@@ -1919,11 +1970,13 @@ async function loadOutputs() {
     const data = await apiJson("/api/outputs");
     if (!Array.isArray(data.files)) throw new Error("Invalid gallery response");
     const files = data.files;
+    outputReviewFiles = files;
     const downloadAll = document.getElementById("outputs-download-all");
     downloadAll.hidden = !files.length;
     downloadAll.href = outputVideoUrl("", "/api/outputs/download-all");
     document.getElementById("gallery-count").textContent = files.length;
     const container = document.getElementById("outputs-grid");
+    clipThumbnails.disconnect();
     container.replaceChildren();
     if (!files.length) {
       const empty = document.createElement("p");
@@ -1958,6 +2011,9 @@ async function loadOutputs() {
         grid.className = "output-card-grid";
         (folder.files || []).forEach((file) => {
           const card = document.createElement("article"),
+            edit = document.createElement("button"),
+            frame = document.createElement("video"),
+            label = document.createElement("span"),
             name = document.createElement("h4"),
             meta = document.createElement("p"),
             actions = document.createElement("div"),
@@ -1965,6 +2021,18 @@ async function loadOutputs() {
             download = document.createElement("a"),
             outputUrl = outputVideoUrl(file.rel_path, file.url);
           card.className = "output-card";
+          edit.className = "output-cover";
+          edit.setAttribute("aria-haspopup", "dialog");
+          edit.onclick = () => openCoverStudio(file);
+          frame.muted = true;
+          frame.playsInline = true;
+          frame.preload = "metadata";
+          frame.setAttribute("aria-hidden", "true");
+          frame.dataset.src = outputUrl + "#t=0.1";
+          frame.onerror = () => { frame.hidden = true; };
+          clipThumbnails.observe(frame);
+          label.textContent = "Edit cover";
+          edit.append(frame, label);
           name.textContent = file.name;
           meta.textContent =
             String(file.size_mb) +
@@ -1978,7 +2046,7 @@ async function loadOutputs() {
           download.download = "";
           actions.className = "output-actions";
           actions.append(watch, download);
-          card.append(name, meta, actions);
+          card.append(edit, name, meta, actions);
           grid.append(card);
         });
         group.append(heading, folderActions, grid);
@@ -2048,10 +2116,33 @@ function outputVideoUrl(filepath, outputUrl) {
 
 function playOutputVideo(filepath, title, outputUrl) {
   const src = outputVideoUrl(filepath, outputUrl);
-  outputPlayerTrigger = document.activeElement;
   const box = document.getElementById("active-video-player-box");
+  if (!box.open) outputPlayerTrigger = document.activeElement;
   box.classList.remove("hidden");
+  if (!box.open) box.showModal();
   document.getElementById("active-playing-title").innerText = title || filepath;
+  outputReviewCurrent = outputReviewFiles.find(file => file.rel_path === filepath && outputVideoUrl(file.rel_path, file.url) === src)
+    || { rel_path: filepath, name: title || filepath, url: src };
+  const index = outputReviewFiles.indexOf(outputReviewCurrent);
+  document.getElementById("review-position").textContent = index >= 0 ? `${index + 1} / ${outputReviewFiles.length}` : "Clip preview";
+  for (const id of ["review-previous", "review-next"]) document.getElementById(id).disabled = index < 0 || outputReviewFiles.length < 2;
+  document.getElementById("review-download").href = src;
+  document.getElementById("review-cover").onclick = () => openCoverStudio(outputReviewCurrent);
+  const thumbnails = document.getElementById("review-thumbnails");
+  thumbnails.replaceChildren();
+  outputReviewFiles.forEach((file, i) => {
+    const button = document.createElement("button"), frame = document.createElement("video");
+    button.setAttribute("aria-label", `Clip ${i + 1}: ${file.name}`);
+    button.setAttribute("aria-pressed", String(i === index));
+    button.onclick = () => playOutputVideo(file.rel_path, file.name, file.url);
+    frame.src = outputVideoUrl(file.rel_path, file.url) + "#t=0.1";
+    frame.muted = true;
+    frame.playsInline = true;
+    frame.preload = "metadata";
+    frame.setAttribute("aria-hidden", "true");
+    button.append(frame);
+    thumbnails.append(button);
+  });
 
   const player = document.getElementById("html5-video-player");
   const srcElem = document.getElementById("video-source-elem");
@@ -2069,10 +2160,18 @@ function playOutputVideo(filepath, title, outputUrl) {
 function closeActivePlayer() {
   const box = document.getElementById("active-video-player-box");
   box.classList.add("hidden");
+  if (box.open) box.close();
   const player = document.getElementById("html5-video-player");
   player.pause();
   if (outputPlayerTrigger?.isConnected) outputPlayerTrigger.focus();
   outputPlayerTrigger = null;
+}
+
+function moveOutputVideo(direction) {
+  const index = outputReviewFiles.indexOf(outputReviewCurrent);
+  if (index < 0 || outputReviewFiles.length < 2) return;
+  const file = outputReviewFiles[(index + direction + outputReviewFiles.length) % outputReviewFiles.length];
+  playOutputVideo(file.rel_path, file.name, file.url);
 }
 
 // ==================== SYSTEM DOCTOR ====================

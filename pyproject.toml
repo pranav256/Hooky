@@ -23,6 +23,7 @@ web = [
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
     "json-repair>=0.30.0",
+    "pillow>=10.1",
 ]
 all = [
     "google-genai>=1.0.0",
@@ -33,6 +34,7 @@ all = [
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
     "json-repair>=0.30.0",
+    "pillow>=10.1",
 ]
 dev = [
     "build>=1.2.2",

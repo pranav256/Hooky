@@ -69,6 +69,8 @@ Need to revisit setup? Run `./main.sh setup` or `.\main.ps1 setup`. Run `doctor`
 4. **Give it a voice on screen.** Pick a caption style and use **Edit captions** to correct individual phrases. **Quick preview** makes a short, low-resolution draft.
 5. **Export.** Render one moment or choose **Export selected** for several. Pick up finished MP4s in **Output Gallery** or your configured output folder.
 
+Open **Cover Studio** from a finished clip to choose a frame, adjust the horizontal crop, and add a headline in Bold, Script, or Print. Save the 1080 × 1920 PNG separately from the video. The CLI still produces plain JPEG thumbnails.
+
 Source captions supply subtitle timing when available; Whisper transcription is the fallback. Topic search belongs to **Detect hooks**, not **Run pipeline**. If Gemini is unavailable during topic search, word-matching results are labeled; no matches produce an empty result.
 
 ### Keep the edit
@@ -192,6 +194,7 @@ Saved Studio settings apply to new jobs; running jobs keep their starting values
 
 - Local uploads are limited to 2 GiB, checked with FFprobe, and stored under `STATE_DIR/web_sources`. Delete referencing projects before choosing **Forget local video**. This storage is not a backup.
 - Caption corrections update the simulator and exported subtitles, leaving the original transcript unchanged. Export snapshots the edits when it starts. A changed source caption track can invalidate an edit; analyze again before export.
+- **Save SRT** downloads the selected clip's corrected captions without rendering a video or contacting an AI service. Captions are trimmed to the cut and their timestamps start at zero. Gaps, Unicode and multiple text lines are retained. Subtitle styling stays in the MP4.
 - Projects are versioned JSON under `STATE_DIR/web_projects` (default `.hooky-state/web_projects`) and survive browser changes, restarts, and job-history cleanup. Reload Studio to refresh saves from another browser.
 - Stale saves are rejected to protect another tab's work. Use **Save as new** to preserve your version. Unsaved changes prompt before opening another project or analyzing a new source.
 - Projects contain transcripts and source URLs, without cloud sync or copied media. Each snapshot allows up to 1 MiB, 100 moments, and 200 caption phrases per moment. Export needs an available source and valid caption timing.

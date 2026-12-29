@@ -174,6 +174,40 @@ def apply_caption_edits(captions: list[dict], edits: list[dict]) -> list[dict]:
             for cue in captions]
 
 
+def caption_srt(captions: list[dict], start: float, end: float,
+                edits: list[dict] | None = None) -> str:
+    """Export validated captions on the selected clip's own timeline."""
+    if (type(start) not in {int, float} or type(end) not in {int, float}
+            or not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end):
+        raise ValueError("Choose a valid clip start and end before saving captions.")
+    cues = validate_caption_edits(captions)
+    if edits is not None:
+        cues = apply_caption_edits(cues, edits)
+
+    def timestamp(milliseconds: int) -> str:
+        seconds, millis = divmod(milliseconds, 1000)
+        minutes, seconds = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
+
+    blocks = []
+    for cue in sorted(cues, key=lambda cue: (cue["start"], cue["end"])):
+        if cue["end"] <= start or cue["start"] >= end:
+            continue
+        try:
+            first = math.floor((max(start, cue["start"]) - start) * 1000 + 0.5)
+            last = math.floor((min(end, cue["end"]) - start) * 1000 + 0.5)
+        except (OverflowError, ValueError):
+            raise ValueError("Caption timestamps are too large to export.") from None
+        if last <= first:
+            continue
+        text = "\r\n".join(line.strip() for line in cue["text"].splitlines() if line.strip())
+        blocks.append(f"{len(blocks) + 1}\r\n{timestamp(first)} --> {timestamp(last)}\r\n{text}\r\n\r\n")
+    if not blocks:
+        raise ValueError("This clip has no captions to save.")
+    return "".join(blocks)
+
+
 def _language_patterns() -> list[str]:
     raw = os.environ.get("SOURCE_SUB_LANGS", "en,en-US,en-GB").strip()
     return [part.strip() for part in raw.split(",") if part.strip()]

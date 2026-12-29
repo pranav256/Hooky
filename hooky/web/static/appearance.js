@@ -1,10 +1,10 @@
 (() => {
   const key = "hooky-appearance";
   const media = window.matchMedia("(prefers-color-scheme: dark)");
-  let preference = "system";
-  try { preference = localStorage.getItem(key) || "system"; } catch { /* Keep system appearance when browser storage is unavailable. */ }
+  let preference = "dark";
+  try { preference = localStorage.getItem(key) || "dark"; } catch { /* Keep the default when storage is unavailable. */ }
   const apply = (value) => {
-    preference = ["system", "light", "dark"].includes(value) ? value : "system";
+    preference = ["system", "light", "dark"].includes(value) ? value : "dark";
     document.documentElement.dataset.appearance = preference;
     document.documentElement.dataset.theme = preference === "system" ? (media.matches ? "dark" : "light") : preference;
     document.querySelectorAll("[data-appearance]").forEach((control) => { control.value = preference; });

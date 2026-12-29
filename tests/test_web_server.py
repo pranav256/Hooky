@@ -834,3 +834,32 @@ def test_concurrent_project_updates_allow_only_one_writer(project_payload):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: save(), range(2)))
     assert sorted(map(str, results)) == ["2", "conflict"]
+
+
+def test_cover_uses_only_finished_outputs_and_validates_options(monkeypatch):
+    from hooky.web import covers
+
+    root = server.PROJECT_ROOT / "old-output"
+    root.mkdir()
+    for name in ("sample.mp4", "sample.tmp.mp4", "snippet_source.mp4"):
+        (root / name).write_bytes(b"video" * 400)
+    server._job_manager().jobs["old"] = {"id": "old", "output_root": str(root)}
+    render = Mock(return_value=b"png bytes")
+    monkeypatch.setattr(covers, "render_cover", render)
+    params = {"path": "sample.mp4", "time": 1.5, "title": "A new angle", "style": "script", "x": 35}
+    assert TestClient(app).get("/api/cover", params=params).status_code == 401
+    assert client.get("/api/cover", params=params).status_code == 404
+    params["job_id"] = "old"
+    for field, value in [("style", "unknown"), ("x", 101), ("time", -1), ("time", "nan"), ("title", "a" * 39)]:
+        assert client.get("/api/cover", params={**params, field: value}).status_code == 422
+    for path in ("sample.tmp.mp4", "snippet_source.mp4", "../old-output/sample.mp4"):
+        assert client.get("/api/cover", params={**params, "path": path}).status_code == 404
+    render.assert_not_called()
+    result = client.get("/api/cover", params=params)
+    assert result.status_code == 200 and result.content == b"png bytes"
+    assert result.headers["content-type"] == "image/png"
+    assert result.headers["cache-control"] == "no-store"
+    render.assert_called_once_with(root / "sample.mp4", 1.5, "A new angle", "script", 35)
+    render.side_effect = RuntimeError("private tool error")
+    result = client.get("/api/cover", params=params)
+    assert result.status_code == 422 and "private" not in result.text
