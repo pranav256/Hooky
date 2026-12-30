@@ -28,8 +28,14 @@ from ..config import (OUTPUT_DIR, PROJECT_ROOT, SOURCE_LONG_SECONDS,
 from .lowspec import lowspec_encode_args, lowspec_input_args
 from .source_text import (download_source_captions, load_caption_file,
                            sidecar_caption_file)
+from .utils import get_stream_durations
 
 DOWNLOADS_DIR = OUTPUT_DIR / "downloads"
+_VIDEO_EXTENSIONS = {
+    ".3g2", ".3gp", ".asf", ".avi", ".divx", ".f4v", ".flv", ".m2ts",
+    ".m4v", ".mk3d", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts",
+    ".mxf", ".ogv", ".ts", ".vob", ".webm", ".wmv",
+}
 
 VIDEO_HOST_HINTS = re.compile(
     r"^https?://", re.IGNORECASE)
@@ -422,6 +428,21 @@ def is_url(text: str) -> bool:
     return bool(VIDEO_HOST_HINTS.match(text.strip()))
 
 
+def _downloaded_video_file(value: object) -> Path | None:
+    if not isinstance(value, (str, Path)) or not value:
+        return None
+    path = Path(value)
+    try:
+        if (path.suffix.lower() in _VIDEO_EXTENSIONS
+                and path.resolve().is_relative_to(DOWNLOADS_DIR.resolve())
+                and path.is_file() and path.stat().st_size > 0
+                and get_stream_durations(path).get("video", 0) > 0):
+            return path
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def _already_downloaded(url: str, min_requested_height: int | None = None) -> Path | None:
     """Find a suitable cached file for this link.
 
@@ -446,8 +467,8 @@ def _already_downloaded(url: str, min_requested_height: int | None = None) -> Pa
             if (not isinstance(cached_height, (int, float))
                     or cached_height < min_requested_height):
                 continue
-        video_file = Path(meta.get("file", ""))
-        if video_file.exists() and video_file.stat().st_size > 0:
+        video_file = _downloaded_video_file(meta.get("file"))
+        if video_file is not None:
             return video_file
     return None
 
@@ -586,14 +607,14 @@ def expand_and_download(entry: dict, limits: dict) -> tuple[list[dict], bool]:
             continue
 
         merged = _merge_info(flat, full)
-        file_path = Path(full.get("requested_downloads", [{}])[0].get("filepath", "")) \
-            if full.get("requested_downloads") else None
-        if file_path is None or not file_path.exists():
-            # fall back to the id-based template
+        reported = (full.get("requested_downloads") or [{}])[0]
+        file_path = (_downloaded_video_file(full.get("filepath"))
+                     or _downloaded_video_file(reported.get("filepath")))
+        if file_path is None:
             candidates = sorted(DOWNLOADS_DIR.glob(f"{video_id}.*"))
-            candidates = [c for c in candidates if c.suffix.lower() != ".json"]
-            file_path = candidates[0] if candidates else None
-        if file_path is None or not file_path.exists():
+            file_path = next((path for path in candidates
+                              if path.stem == video_id and _downloaded_video_file(path)), None)
+        if file_path is None:
             entry["_failure_phase"] = "download"
             entry["_failure_error"] = f"Downloaded but file not found for {video_id}"
             print(f"[links] Downloaded but file not found for {video_id}", file=sys.stderr)

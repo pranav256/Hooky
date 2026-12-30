@@ -61,6 +61,68 @@ def intercept_download(monkeypatch, rendering, fixture: Path, *, broken=False):
     monkeypatch.setattr(rendering.asyncio, "create_subprocess_exec", local_download)
 
 
+@pytest.fixture
+def http_source(local_media):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(local_media.parent)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/{local_media.name}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_studio_downloads_and_renders_a_real_http_source(http_source, tmp_path, monkeypatch):
+    from hooky.core.utils import get_stream_durations
+    from hooky.web import rendering
+
+    pytest.importorskip("yt_dlp")
+    monkeypatch.setattr(rendering, "OUTPUT_DIR", tmp_path / "outputs")
+    monkeypatch.setattr(rendering, "yt_dlp_auth_args", lambda: [])
+    cache = tmp_path / "cache"
+    payload = {"url": http_source,
+               "start": 0.5, "end": 2.5, "source_duration": 3,
+               "style": "clean", "framing": "center", "draft": True}
+    output = asyncio.run(rendering.render_clip(payload, {"id": "http_source"}, cache, []))
+    durations = get_stream_durations(cache / output)
+    assert durations["video"] == pytest.approx(2, abs=0.1)
+    assert durations["audio"] == pytest.approx(2, abs=0.1)
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(cache / output), "-f", "null", "-"],
+                   check=True, capture_output=True, timeout=30)
+
+
+def test_engine_downloads_and_reuses_a_real_http_source(http_source, tmp_path, monkeypatch):
+    from hooky.core import downloader
+    from hooky.core.utils import get_stream_durations
+
+    pytest.importorskip("yt_dlp")
+    monkeypatch.setattr(downloader, "DOWNLOADS_DIR", tmp_path / "downloads")
+    monkeypatch.setattr(downloader, "yt_dlp_auth_opts", lambda: {})
+    monkeypatch.setattr(downloader, "download_source_captions", lambda *args: None)
+    entry = {"url": http_source, "clips": 1, "min_len": 1, "max_len": 3,
+             "sub_style": None, "no_subs": None}
+    videos, processed = downloader.expand_and_download(entry, {"make_analysis": False})
+    assert processed and len(videos) == 1
+    video = videos[0]["path"]
+    assert video.resolve().is_relative_to(downloader.DOWNLOADS_DIR.resolve())
+    assert get_stream_durations(video)["video"] == pytest.approx(3, abs=0.1)
+    assert get_stream_durations(video)["audio"] == pytest.approx(3, abs=0.1)
+    assert downloader._already_downloaded(http_source) == video
+    for kind, excluded_stream in (("video_only", "-an"), ("audio_only", "-vn")):
+        candidate = downloader.DOWNLOADS_DIR / f"{kind}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), excluded_stream,
+                        "-c", "copy", str(candidate)],
+                       check=True, capture_output=True, timeout=30)
+        assert downloader._downloaded_video_file(candidate) == (candidate if kind == "video_only" else None)
+    video.write_bytes(b"invalid media")
+    assert downloader._already_downloaded(http_source) is None
+
+
 def test_whisper_decoder_reads_real_uploaded_media(local_media):
     from faster_whisper.audio import decode_audio
 
