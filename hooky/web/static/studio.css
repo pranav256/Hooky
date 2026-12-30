@@ -1504,6 +1504,7 @@ html { scroll-padding-top: 9rem; }
 .studio-app #preview-player-container { min-height: 0; background: #000; }
 .canvas-captions[data-position=top] { top: var(--caption-margin-y); bottom: auto; }
 .canvas-captions[data-position=middle] { top: 50%; bottom: auto; transform: translateY(-50%); }
+.canvas-caption-text { font-size: 0; line-height: 0; }
 #canvas-subtitle-preview { white-space: pre-wrap; line-height: 1.2; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .canvas-text-overlay { position: absolute; z-index: 9; top: 5%; left: 5%; right: 5%; color: #fff; font-family: var(--hooky-display); font-weight: 700; line-height: 1.2; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-text-stroke: 1px #000; paint-order: stroke fill; pointer-events: none; }
 .canvas-text-overlay[data-position=middle] { top: 50%; transform: translateY(-50%); }

@@ -392,6 +392,11 @@ function fadeAt(time, duration, fadeIn, fadeOut) {
   return Math.max(0, Math.min(1, fadeIn > 0 ? time / fadeIn : 1)) *
     Math.max(0, Math.min(1, fadeOut > 0 ? (duration - time) / fadeOut : 1));
 }
+function fitEditorPreviewText(element, height) {
+  const renderedHeight = element.getBoundingClientRect().height;
+  if (height > 0 && renderedHeight > height)
+    element.style.fontSize = parseFloat(element.style.fontSize) * height / renderedHeight + "px";
+}
 function applyEditorPreview() {
   const hook = selectedHook();
   if (!hook) return;
@@ -429,6 +434,8 @@ function applyEditorPreview() {
     top: effect.text_position === "top" ? "12%" : effect.text_position === "middle" ? "50%" : "auto",
     bottom: effect.text_position === "bottom" ? "12%" : "auto",
     transform: effect.text_position === "middle" ? "translateY(-50%)" : "none", opacity: 1 });
+  fitEditorPreviewText(text, canvas.clientHeight * (1 - 2 * layout.margin_y) - 2 * layout.outline_width * scale);
+  fitEditorPreviewText(overlay, canvas.clientHeight * 0.76 - 10 * scale);
   captions.style.opacity = 1;
   document.getElementById("editor-preview-note").textContent = currentPreviewMode === "player"
     ? "Source playback shows the original video. Switch to canvas for an approximate edit preview, or render a draft to verify the output."
