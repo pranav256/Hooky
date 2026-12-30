@@ -125,14 +125,16 @@ def test_text_overlay_wraps_inside_the_frame(render, text, draft):
     output, _ = render("overlay-wrap", draft=draft, effects={
         "text_overlay": text, "text_position": "middle",
     })
-    rgb = pixels(output, 1, "360:640")
-    white = [(index // 3 % 360, index // 3 // 360)
+    scale = 1 if draft else 3
+    width, height = 360 * scale, 640 * scale
+    rgb = pixels(output, 1, f"{width}:{height}")
+    white = [(index // 3 % width, index // 3 // width)
              for index in range(0, len(rgb), 3) if min(rgb[index:index + 3]) > 160]
     assert white, "Text overlay was not encoded"
-    assert min(x for x, _ in white) >= 20
-    assert max(x for x, _ in white) < 340
-    assert min(y for _, y in white) >= 40
-    assert max(y for _, y in white) < 600
+    assert min(x for x, _ in white) >= 20 * scale
+    assert max(x for x, _ in white) < 340 * scale
+    assert min(y for _, y in white) >= 40 * scale
+    assert max(y for _, y in white) < 600 * scale
 
 
 def test_original_audio_volume_and_both_fades_are_encoded(render):
