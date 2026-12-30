@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from hooky.core.editor import validate_effects, validate_hook_style, validate_subtitle_layout
 from hooky.core.source_text import apply_caption_edits, validate_caption_edits, validate_caption_track
 from hooky.core.subtitles import STYLES
 from hooky.core.utils import format_timestamp, validate_video_url
@@ -91,6 +92,12 @@ def validate_project(data: dict) -> dict:
             if type(value) not in {int, float} or not math.isfinite(value) or not 0 <= value <= 1:
                 raise ValueError("Crop positions must be numbers between 0 and 1.")
             hook[key] = value
+        if raw.get("style") is not None:
+            hook["style"] = validate_hook_style(raw["style"])
+        if raw.get("subtitle_layout") is not None:
+            hook["subtitle_layout"] = validate_subtitle_layout(raw["subtitle_layout"])
+        if raw.get("effects") is not None:
+            hook["effects"] = validate_effects(raw["effects"])
         if type(raw.get("export_selected", False)) is not bool:
             raise ValueError("Batch selection must be true or false.")
         hook["export_selected"] = raw.get("export_selected", False)

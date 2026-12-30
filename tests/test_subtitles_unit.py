@@ -1,5 +1,5 @@
 """Fast regression tests for subtitle timing and style rendering."""
-from hooky.core.subtitles import build_ass
+from hooky.core.subtitles import build_ass, build_phrase_ass
 
 
 def dialogue(ass: str) -> list[str]:
@@ -74,4 +74,53 @@ def test_all_subtitle_styles_build_valid_ass() -> None:
         ass = build_ass(words, 0.0, 3.0, style_name)
         assert "Style: Sub" in ass
         assert "Dialogue:" in ass
+
+
+def test_phrase_captions_clip_times_and_keep_line_breaks() -> None:
+    ass = build_phrase_ass([
+        {"start": 2.5, "end": 3.5, "text": "First\r\nSecond\rThird"},
+        {"start": 4.5, "end": 6, "text": "Last"},
+        {"start": 5, "end": 6, "text": "Outside"},
+    ], 3, 5, "clean")
+    lines = dialogue(ass)
+    assert len(lines) == 2
+    assert "0:00:00.00,0:00:00.50" in lines[0]
+    assert r"First\NSecond\NThird" in lines[0]
+    assert "0:00:01.50,0:00:02.00" in lines[1]
+    assert r"\k" not in ass
+
+
+def test_phrase_layout_scales_background_with_the_output() -> None:
+    ass = build_phrase_ass([{"start": 0, "end": 1, "text": "café"}],
+                           0, 1, "clean", {"font_size": 90, "background_opacity": 0.5,
+                           "position": "top", "margin_y": 0.3}, width=360, height=640)
+    assert "PlayResX: 360" in ass and "PlayResY: 640" in ass
+    assert ",30," in next(line for line in ass.splitlines() if line.startswith("Style: Sub,"))
+    assert ",8,29,29,192,1" in ass
+    assert len(dialogue(ass)) == 2
+    assert ",Box," in dialogue(ass)[0] and ",Sub," in dialogue(ass)[1]
+
+
+def test_phrase_captions_keep_literal_backslashes_and_real_line_breaks() -> None:
+    ass = build_phrase_ass([{"start": 0, "end": 1,
+                             "text": r"one\Ntwo three\nfour five\hsix" + "\nlast"}],
+                           0, 1, "clean", {"font_size": 24})
+    content = dialogue(ass)[0].split(",", 9)[9]
+    assert content == "one＼Ntwo three＼nfour five＼hsix" + r"\Nlast"
+
+
+def test_phrase_captions_wrap_unbroken_tokens_without_losing_text() -> None:
+    ass = build_phrase_ass([{"start": 0, "end": 1, "text": "W" * 120}],
+                           0, 1, "clean", {"font_size": 60})
+    content = dialogue(ass)[0].split(",", 9)[9]
+    assert r"\N" in content
+    assert content.replace(r"\N", "") == "W" * 120
+
+
+def test_phrase_captions_fit_explicit_lines_without_losing_text() -> None:
+    ass = build_phrase_ass([{"start": 0, "end": 1, "text": "W\n" * 59 + "W"}],
+                           0, 1, "clean", {"font_size": 60})
+    content = dialogue(ass)[0].split(",", 9)[9]
+    assert content.startswith(r"{\fs")
+    assert content.split("}", 1)[1].replace(r"\N", "") == "W" * 60
 

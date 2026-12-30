@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/static/studio.css" />
     <script defer src="/static/lucide.min.js"></script>
     <script defer src="/static/caption-tools.js"></script>
+    <script defer src="/static/editor.js"></script>
     <script defer src="/static/studio.js"></script>
     <script defer src="/static/covers.js"></script>
     <script defer src="/static/projects.js"></script>
@@ -424,13 +425,13 @@
           </div>
 
           <div class="club-video-wall space-y-4">
-            <div class="brutal-card p-5 space-y-4">
+            <div class="brutal-card p-5 space-y-4 studio-editor-panel">
               <div
                 class="flex items-center justify-between border-b border-white/[0.08] pb-3"
               >
                 <div class="flex items-center gap-2">
                   <h3 class="font-medium text-sm text-white">
-                    Source and style preview
+                    Edit your clip
                   </h3>
                   <span
                     id="preview-mode-tag"
@@ -462,6 +463,15 @@
                 </div>
               </div>
 
+              <div class="editor-heading">
+                <label for="clip-title">Clip title<input id="clip-title" type="text" aria-label="Clip title (up to 100 characters)" oninput="editClipTitle(this)" disabled /></label>
+                <div class="editor-history" role="group" aria-label="Clip history">
+                  <button id="editor-undo" type="button" onclick="undoEditor()" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
+                  <button id="editor-redo" type="button" onclick="undoEditor(true)" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
+                </div>
+              </div>
+              <div class="editor-body">
+              <div class="editor-screen">
               <div
                 id="preview-player-container"
                 class="aspect-[16/9] w-full bg-black border border-white/[0.08] rounded-lg relative overflow-hidden flex items-center justify-center"
@@ -506,14 +516,10 @@
                   allowfullscreen
                 ></iframe>
 
-                <div
-                  id="crop-box"
-                  class="absolute inset-y-0 w-[42%] border border-[var(--hooky-accent)]/70 pointer-events-none z-10"
-                ></div>
+                <div id="crop-box" hidden></div>
+                <div id="canvas-text-overlay" class="canvas-text-overlay" data-position="top"></div>
                 <div class="canvas-captions">
-                  <div
-                    class="border border-white/10 rounded text-center"
-                  >
+                  <div class="canvas-caption-text">
                     <span
                       id="canvas-subtitle-preview"
                       class="text-xs font-medium tracking-tight text-white leading-snug"
@@ -523,26 +529,18 @@
                       >
                     </span>
                   </div>
-                  <div
-                    class="text-[10px] font-mono text-center text-slate-300 bg-black/85 py-0.5 border border-white/10 rounded font-medium"
-                  >
-                    1080 × 1920 (9:16 reel)
-                  </div>
                 </div>
               </div>
 
               <div class="preview-controls">
-                <p>
-                  Source playback and caption styling preview. Export to see the
-                  finished clip.
-                </p>
+                <p>1080 × 1920 canvas · source-timed captions</p>
                 <button
                   id="preview-play-btn"
                   type="button"
                   aria-pressed="false"
                   onclick="togglePreviewPlayback()"
                 >
-                  Play captions
+                  Play preview
                 </button>
               </div>
               <div class="crop-position-controls">
@@ -555,6 +553,9 @@
                 <button type="button" onclick="this.parentElement.querySelector('video').pause(); this.parentElement.hidden=true">Close preview</button>
               </div>
               <button id="draft-render-btn" type="button" onclick="renderDraftPreview()" disabled>Render 10-second draft</button>
+              <p id="editor-preview-note" class="editor-help"></p>
+              </div>
+              <div class="editor-inspector">
               <div
                 id="caption-editor"
                 class="p-3.5 bg-[var(--hooky-bg)] border border-white/[0.08] rounded-lg space-y-2"
@@ -596,7 +597,7 @@
                     id="timing-start"
                     type="number"
                     min="0"
-                    step="0.5"
+                    step="0.001"
                     onchange="applyTiming()"
                     aria-describedby="timing-error"
                 /></label>
@@ -605,7 +606,7 @@
                     id="timing-end"
                     type="number"
                     min="0"
-                    step="0.5"
+                    step="0.001"
                     onchange="applyTiming()"
                     aria-describedby="timing-error"
                 /></label>
@@ -615,7 +616,7 @@
                 <p id="timing-error" role="alert"></p>
               </div>
               <div
-                class="p-2.5 bg-[var(--hooky-bg)] border border-white/[0.08] rounded-lg flex items-center justify-between text-xs"
+                class="timing-nudges p-2.5 bg-[var(--hooky-bg)] border border-white/[0.08] rounded-lg flex items-center justify-between text-xs"
               >
                 <span class="font-medium text-slate-400 font-mono text-[11px]"
                   >Fine-tune the cut</span
@@ -648,6 +649,48 @@
                   </button>
                 </div>
               </div>
+              <details class="editor-section" id="subtitle-layout-panel">
+                <summary>Subtitle layout <span id="layout-mode">Using selected subtitle preset</span></summary>
+                <p class="editor-help">Size and outline use pixels at 1080px output width. Margins are fractions of the output frame.</p>
+                <div id="subtitle-layout-fields" class="editor-fields"></div>
+                <button id="layout-reset" type="button" onclick="resetSubtitleLayout()" disabled>Reset to subtitle preset</button>
+                <div class="editor-library">
+                  <label for="subtitle-layout-name">Layout name<input id="subtitle-layout-name" type="text" maxlength="40" placeholder="My subtitle layout" /></label>
+                  <button type="button" onclick="saveSubtitleLayout()">Save layout</button>
+                  <label for="saved-subtitle-layout">Saved layouts<select id="saved-subtitle-layout"><option value="">Choose saved layout</option></select></label>
+                  <button type="button" onclick="applySavedLayout()">Apply layout</button>
+                </div>
+              </details>
+              <details class="editor-section" id="effects-panel">
+                <summary>Video, audio and text effects</summary>
+                <div id="effect-fields" class="editor-fields"></div>
+                <p id="overlay-character-count" class="editor-help">0 / 120 characters</p>
+                <button id="reset-effects" type="button" onclick="resetEffects()" disabled>Reset effects</button>
+              </details>
+              <p id="editor-field-error" role="alert"></p>
+              </div>
+              </div>
+              <section class="editor-timeline" aria-labelledby="timeline-heading">
+                <div class="timeline-heading"><h4 id="timeline-heading">Source timeline</h4><output id="timeline-time" aria-live="off">0.000s</output></div>
+                <div id="timeline-track" class="timeline-track" role="group" aria-label="Select a clip to edit">
+                  <div id="timeline-selection" class="timeline-selection"></div>
+                  <div id="timeline-caption-blocks" class="timeline-caption-blocks"></div>
+                  <div id="timeline-playhead" class="timeline-playhead"></div>
+                </div>
+                <label for="timeline-seek">Playhead (source seconds)<input id="timeline-seek" type="range" min="0" max="1" step="0.001" value="0" oninput="seekEditor(Number(this.value))" disabled /></label>
+                <div class="timeline-scale" aria-hidden="true"><span id="timeline-origin">0.000s</span><span id="timeline-duration">0.000s</span></div>
+                <div class="timeline-trims">
+                  <label for="timeline-trim-start">Trim start<input id="timeline-trim-start" type="range" min="0" max="1" step="0.001" value="0" oninput="trimTimeline('start', this.value)" disabled /></label>
+                  <label for="timeline-trim-end">Trim end<input id="timeline-trim-end" type="range" min="0" max="1" step="0.001" value="1" oninput="trimTimeline('end', this.value)" disabled /></label>
+                </div>
+                <div class="timeline-seek-controls">
+                  <label for="seek-seconds">Seek to source second<input id="seek-seconds" type="number" min="0" max="1" step="0.001" value="0" onchange="seekEditorInput(this)" aria-describedby="timeline-help" disabled /></label>
+                  <button type="button" onclick="seekEditor(previewSourceTime - 0.1)" disabled>Back 0.1s</button>
+                  <button type="button" onclick="seekEditor(previewSourceTime + 0.1)" disabled>Forward 0.1s</button>
+                </div>
+                <p id="timeline-help" class="editor-help">Caption blocks seek to phrase starts. Use arrow keys on the sliders, or enter exact source seconds above. Undo: Ctrl/Cmd+Z. Redo: Ctrl/Cmd+Shift+Z.</p>
+              </section>
+              <p id="editor-status" class="editor-help" role="status" aria-live="polite"></p>
             </div>
           </div>
         </div>

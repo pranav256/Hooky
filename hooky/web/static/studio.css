@@ -569,13 +569,11 @@ html { scroll-padding-top: 9rem; }
   border: 0.0625rem solid var(--hooky-accent);
 }
 .canvas-captions {
-  --half-width: clamp(20%, 5rem, 46%);
   position: absolute;
   z-index: 10;
-  bottom: 5%;
-  width: calc(2 * var(--half-width));
-  left: clamp(var(--half-width), var(--crop-center), 100% - var(--half-width));
-  transform: translateX(-50%);
+  bottom: var(--caption-margin-y, 12%);
+  left: var(--caption-margin-x, 8%);
+  right: var(--caption-margin-x, 8%);
   display: grid;
   gap: .5rem;
   pointer-events: none;
@@ -594,8 +592,8 @@ html { scroll-padding-top: 9rem; }
 /* Caption overlays keep their video contrast in both app appearances. */
 .canvas-captions > div {
   justify-self: center;
-  padding: .25rem;
-  background: #000;
+  text-align: center;
+  background: transparent;
   color: #fff;
 }
 #canvas-subtitle-preview,
@@ -1486,6 +1484,75 @@ html { scroll-padding-top: 9rem; }
 @media (max-width: 760px) {
   .studio-header { gap: .5rem; padding-inline: 1rem; }
   .studio-header .studio-engine { max-width: 5rem; }
+}
+
+.studio-app .studio-workbench { grid-template-columns: minmax(0, 1fr); }
+.studio-app .studio-workbench > .club-moment-wall { grid-column: 1; grid-row: 2; }
+.studio-app .studio-workbench > .club-video-wall { grid-column: 1; grid-row: 1; min-width: 0; }
+.studio-app #hooks-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; max-height: 30rem; }
+.studio-app .studio-editor-panel { container: editor-panel / inline-size; padding: 0; }
+.studio-editor-panel > div:first-child { flex-wrap: wrap; gap: .75rem; }
+.editor-heading, .editor-history, .timeline-heading { display: flex; align-items: end; justify-content: space-between; gap: .75rem; }
+.editor-heading > label { flex: 1; }
+.editor-history { flex-shrink: 0; gap: .4rem; }
+.editor-body { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(17rem, 1.1fr); gap: 1.5rem; align-items: start; }
+.editor-screen, .editor-inspector { min-width: 0; }
+.editor-screen { display: grid; gap: .75rem; }
+.editor-inspector { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; }
+.timing-nudges, .timing-nudges > div { flex-wrap: wrap; gap: .5rem; }
+.studio-app #preview-canvas-container { aspect-ratio: 9/16; width: min(100%, 21rem); min-height: 0; max-height: none; margin-inline: auto; background: #000; border-color: #68525f; border-radius: 1.25rem; }
+.studio-app #preview-player-container { min-height: 0; background: #000; }
+.canvas-captions[data-position=top] { top: var(--caption-margin-y); bottom: auto; }
+.canvas-captions[data-position=middle] { top: 50%; bottom: auto; transform: translateY(-50%); }
+#canvas-subtitle-preview { white-space: pre-wrap; line-height: 1.2; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.canvas-text-overlay { position: absolute; z-index: 9; top: 5%; left: 5%; right: 5%; color: #fff; font-family: var(--hooky-display); font-weight: 700; line-height: 1.2; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-text-stroke: 1px #000; paint-order: stroke fill; pointer-events: none; }
+.canvas-text-overlay[data-position=middle] { top: 50%; transform: translateY(-50%); }
+.canvas-text-overlay[data-position=bottom] { top: auto; bottom: 5%; }
+.editor-heading label, .editor-fields label, .editor-library label, .editor-timeline label { display: grid; gap: .4rem; min-width: 0; font-size: .75rem; line-height: 1.4; color: var(--hooky-secondary); }
+.editor-heading input, .editor-fields :is(input, select, textarea), .editor-library :is(input, select), #seek-seconds { width: 100%; min-width: 0; min-height: 44px; padding: .6rem .7rem; border: 1px solid var(--hooky-line); border-radius: .6rem; color: var(--hooky-text); background: var(--hooky-panel); font-size: .875rem; }
+.editor-fields input[type=checkbox] { width: 44px; height: 44px; padding: .5rem; accent-color: var(--hooky-accent); }
+.editor-fields input[type=color] { padding: .3rem; }
+.editor-fields textarea { resize: vertical; }
+.editor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.editor-fields label:has(textarea) { grid-column: 1 / -1; }
+.editor-section { padding: .875rem; background: var(--hooky-panel); border: 1px solid var(--hooky-line); border-radius: .875rem; }
+.editor-section summary { min-height: 44px; cursor: pointer; font-size: .875rem; font-weight: 600; color: var(--hooky-text); }
+.editor-section summary span { display: block; margin-block: .25rem .75rem; font-size: .75rem; font-weight: 400; color: var(--hooky-secondary); }
+.editor-section[open] > :not(summary) + * { margin-top: .75rem; }
+.editor-help { color: var(--hooky-secondary); font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
+.editor-library { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem; align-items: end; }
+.studio-editor-panel :is(.editor-history, .editor-library, .editor-section, .editor-timeline) button { min-height: 44px; padding: .5rem .75rem; color: var(--hooky-text); background: var(--hooky-raised); border: 1px solid var(--hooky-line); border-radius: 1.5rem; font-size: .75rem; }
+.studio-editor-panel :is(input, select, textarea, button, summary):focus-visible { outline: 2px solid var(--hooky-accent); outline-offset: 3px; }
+.studio-editor-panel [aria-invalid=true] { border-color: var(--hooky-danger); outline-color: var(--hooky-danger); }
+#editor-field-error { color: var(--hooky-danger); font-size: .75rem; line-height: 1.5; }
+.editor-timeline { display: grid; gap: .5rem; padding: 1rem; border: 1px solid var(--hooky-line); border-radius: 1rem; background: var(--hooky-panel); }
+.timeline-heading { align-items: center; flex-wrap: wrap; }
+.timeline-heading h4 { font-size: .875rem; font-weight: 700; }
+#timeline-time, .timeline-scale { font: .6875rem var(--hooky-mono); color: var(--hooky-secondary); }
+.timeline-track { position: relative; height: 5.5rem; isolation: isolate; border: 1px solid var(--hooky-line); border-radius: .5rem; background: repeating-linear-gradient(90deg, transparent 0, transparent calc(10% - 1px), var(--hooky-line) 10%); }
+.timeline-selection { position: absolute; top: .4rem; bottom: .4rem; border: 1px solid var(--hooky-accent); border-radius: .4rem; background: color-mix(in srgb, var(--hooky-accent) 12%, transparent); pointer-events: none; }
+.timeline-caption-blocks { position: absolute; inset: 1.375rem 0 auto; height: 44px; }
+.studio-editor-panel .editor-timeline .timeline-caption { position: absolute; height: 44px; min-width: 2px; padding: .25rem; border-radius: .25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; background: var(--hooky-raised); border: 1px solid var(--hooky-secondary); font-size: .6875rem; }
+.studio-editor-panel .editor-timeline .timeline-caption.active { background: var(--hooky-accent); color: var(--hooky-bg); border-color: var(--hooky-accent); }
+.timeline-caption.outside-trim { opacity: .5; }
+.timeline-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--hooky-text); pointer-events: none; z-index: 2; transform: translateX(-1px); }
+.timeline-playhead::before { content: ''; position: absolute; top: 0; left: -3px; border: 4px solid transparent; border-top-color: var(--hooky-text); }
+.editor-timeline input[type=range] { width: 100%; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--hooky-accent); cursor: pointer; }
+.timeline-scale { display: flex; justify-content: space-between; }
+.timeline-trims { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.timeline-seek-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; }
+.timeline-seek-controls label { flex: 1 1 10rem; }
+@container editor-panel (width < 42rem) {
+  .editor-body { grid-template-columns: minmax(0, 1fr); }
+  .editor-screen { width: min(100%, 27rem); margin-inline: auto; }
+  .editor-heading { flex-wrap: wrap; }
+  .editor-heading > label { flex-basis: 100%; }
+}
+@media (max-width: 480px) {
+  .editor-body { gap: 1rem; }
+  .editor-timeline { padding: .75rem; }
+  .editor-library { grid-template-columns: minmax(0, 1fr); }
+  .timeline-seek-controls button { flex: 1; }
 }
 
 /* Cover Studio uses the same dark editing surface in both appearances. */

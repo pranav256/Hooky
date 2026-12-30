@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 from .checkpoints import digest, file_revision, load_checkpoint, save_checkpoint
+from .editor import validate_subtitle_layout
 from .lowspec import WHISPER_COMPUTE, WHISPER_MODEL, WHISPER_THREADS, lowspec_input_args
 
 _MODEL = None  # lazy singleton
@@ -478,4 +479,128 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         events.append(
             f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Sub,,0,0,0,,{text}"
         )
+    return header + "\n".join(events) + "\n"
+
+
+def _ass_color(color: str, opacity: float = 1.0) -> str:
+    red, green, blue = (int(color[index:index + 2], 16) for index in (1, 3, 5))
+    alpha = max(0, min(255, round((1 - opacity) * 255)))
+    return f"&H{alpha:02X}{blue:02X}{green:02X}{red:02X}"
+
+
+def _ass_number(value: float) -> str:
+    number = float(value)
+    return str(int(number)) if number.is_integer() else f"{number:.3f}".rstrip("0").rstrip(".")
+
+
+def _phrase_text(text: str, max_chars: int) -> str:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    escaped = []
+    for line in lines:
+        words = line.replace("\\", "＼").replace("{", "(").replace("}", ")").replace("\t", "    ").split(" ")
+        escaped.append(" ".join(
+            r"\N".join(word[index:index + max_chars] for index in range(0, len(word), max_chars))
+            for word in words
+        ))
+    return r"\N".join(escaped)
+
+
+def build_phrase_ass(cues: list[dict], clip_start: float, clip_end: float,
+                     style_name: str, layout: dict | None = None,
+                     width: int = 1080, height: int = 1920) -> str:
+    """Build phrase-timed captions from cues, using a custom layout or the selected preset."""
+    style = STYLES.get(style_name, STYLES["hormozi"])
+    font = FONT_OVERRIDE or style["font"]
+    scale = width / 1080
+    style_format = ("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+                    "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, "
+                    "ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+                    "MarginL, MarginR, MarginV, Encoding")
+    background = False
+    uppercase = False
+    if layout is None:
+        resolved = None
+        # Phrase-level rendering keeps the chosen preset's typography without karaoke timing.
+        font_size = style["font_size"] * scale
+        outline = style["outline"] * scale
+        shadow = style["shadow"] * scale
+        bold = -1 if style["bold"] else 0
+        text_color = style["secondary"] if style_name in {"clean", "minimal"} else style["primary"]
+        outline_color = style["outline_color"]
+        alignment = style["alignment"]
+        margin_lr = round(80 * scale)
+        margin_v = round(style["margin_v"] * height / 1920)
+        uppercase = bool(style["uppercase"])
+        styles = [
+            f"Style: Sub,{font},{_ass_number(font_size)},{text_color},{text_color},"
+            f"{outline_color},{style['back']},{bold},0,0,0,100,100,0,0,"
+            f"{style['border_style']},{_ass_number(outline)},{_ass_number(shadow)},"
+            f"{alignment},{margin_lr},{margin_lr},{margin_v},1"
+        ]
+    else:
+        resolved = validate_subtitle_layout(layout)
+        font_size = resolved["font_size"] * scale
+        outline = resolved["outline_width"] * scale
+        alignment = {"top": 8, "middle": 5, "bottom": 2}[resolved["position"]]
+        margin_lr = round(width * resolved["margin_x"])
+        margin_v = round(height * resolved["margin_y"])
+        text_color = _ass_color(resolved["text_color"])
+        outline_color = _ass_color(resolved["outline_color"])
+        background = resolved["background_opacity"] > 0
+        bold = -1 if resolved["bold"] else 0
+        styles = [
+            f"Style: Sub,{font},{_ass_number(font_size)},{text_color},{text_color},"
+            f"{outline_color},&H00000000,{bold},0,0,0,100,100,0,0,1,{_ass_number(outline)},"
+            f"0,{alignment},{margin_lr},{margin_lr},{margin_v},1"
+        ]
+        if background:
+            styles.append(
+                f"Style: Box,{font},{_ass_number(font_size)},&HFF000000,&HFF000000,"
+                f"{_ass_color(resolved['background_color'], resolved['background_opacity'])},"
+                f"&HFF000000,{bold},0,0,0,100,100,0,0,3,{_ass_number(outline)},0,"
+                f"{alignment},{margin_lr},{margin_lr},{margin_v},1"
+            )
+    events: list[str] = []
+    for cue in sorted(cues, key=lambda item: (item.get("start", 0), item.get("end", 0))):
+        try:
+            raw_start, raw_end = float(cue["start"]), float(cue["end"])
+            text = str(cue.get("text", ""))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (math.isfinite(raw_start) and math.isfinite(raw_end)):
+            continue
+        start = max(raw_start, clip_start) - clip_start
+        end = min(raw_end, clip_end) - clip_start
+        if end <= start or not text.strip():
+            continue
+        if int(end * 100) <= int(start * 100):
+            continue
+        # shortcut: conservative glyph estimates fit common fonts; verify unusual font overrides in a draft.
+        max_chars = max(1, int((width - 2 * margin_lr - 2 * outline) / (font_size * 1.2)))
+        content = _phrase_text(text.upper() if uppercase else text, max_chars)
+        rows = sum(max(1, math.ceil(len(row) / max_chars)) for row in content.split(r"\N"))
+        fitted_size = max(1, (height - 2 * margin_v - 2 * outline) / (rows * 1.5))
+        if fitted_size < font_size:
+            content = rf"{{\fs{_ass_number(fitted_size)}}}" + content
+        box = f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Box,,0,0,0,,{content}"
+        line = f"Dialogue: 1,{_ass_time(start)},{_ass_time(end)},Sub,,0,0,0,,{content}"
+        if background:
+            events.append(box)
+        events.append(line)
+    if not events:
+        return ""
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+{style_format}
+{chr(10).join(styles)}
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
     return header + "\n".join(events) + "\n"

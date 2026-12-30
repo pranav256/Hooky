@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import math
 import re
 import subprocess
@@ -12,8 +11,9 @@ from pathlib import Path
 from hooky.config import OUTPUT_DIR
 from hooky.core.cutter import IncompleteRenderError, cut_clip
 from hooky.core.downloader import _format_string, _pick_height, yt_dlp_auth_args
-from hooky.core.source_text import caption_words, apply_caption_edits
-from hooky.core.subtitles import build_ass
+from hooky.core.editor import clip_identity, validate_effects, validate_subtitle_layout
+from hooky.core.source_text import apply_caption_edits
+from hooky.core.subtitles import build_phrase_ass
 from hooky.core.utils import format_timestamp, get_stream_durations
 from hooky.web.analyzer import extract_youtube_id, prepare_source, extract_ranked_scenes, _caption_cues
 from hooky.web.sources import local_source, probe_video
@@ -37,6 +37,8 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
     if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
         raise ValueError("Invalid selected clip timestamps.")
     style, framing = payload["style"], payload["framing"]
+    layout = validate_subtitle_layout(payload.get("subtitle_layout"))
+    effects = validate_effects(payload.get("effects"))
     title = payload.get("title") or "Hooky Reel"
     source_title = payload.get("video_title") or payload.get("source_title")
     if cues is None:
@@ -51,7 +53,7 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
         if payload.get("source_duration") and any(cue["end"] > payload["source_duration"] for cue in cues):
             raise ValueError("Caption end exceeds the source duration. Adjust its timing.")
     clean_name = re.sub(r"[^\w-]", "_", title.lower())[:32].strip("_") or "clip"
-    identity = hashlib.sha256(f"{url}:{start}:{end}".encode()).hexdigest()[:16]
+    identity = clip_identity(payload, source=url)
     downloaded_start = math.floor(start)
     snippet = cache / f"snippet_{identity}.mp4"
     cache.mkdir(parents=True, exist_ok=True)
@@ -63,11 +65,12 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
                 for cue in cues if cue["end"] > start and cue["start"] < end]
     ass_path = None
     if relative:
-        words = caption_words(relative)
-        if words:
-            ass_path = cache / f"subs_{identity}_{style}.ass"
-            ass_path.write_text(build_ass(words, clip_start=0, clip_end=end - start, style_name=style,
-                                          **({"width": 360, "height": 640} if payload.get("draft") else {})), encoding="utf-8")
+        ass_file = cache / f"subs_{identity}_{style}.ass"
+        draft_size = {"width": 360, "height": 640} if payload.get("draft") else {}
+        phrase_ass = build_phrase_ass(relative, 0, end - start, style, layout, **draft_size)
+        if phrase_ass:
+            ass_path = ass_file
+            ass_path.write_text(phrase_ass, encoding="utf-8")
     folder = sanitize_folder_name(source_title)
     output_dir = OUTPUT_DIR / folder
     if not payload.get("draft"):
@@ -77,6 +80,8 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
     staged = cache / ("draft.mp4" if payload.get("draft") else filename)
     offset = start - downloaded_start
     options = {key: payload[key] for key in ("crop_x", "crop_y", "draft") if key in payload}
+    if effects is not None:
+        options["effects"] = effects
     if payload.get("draft") and framing == "fit":
         options["background_height"] = 320
     for attempt in range(2):

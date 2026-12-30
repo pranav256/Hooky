@@ -979,6 +979,39 @@ def test_caption_track_round_trips_projects_and_render_requests(project_payload)
     assert client.post("/api/projects", json=project_payload).status_code == 400
 
 
+def test_editor_overrides_round_trip_projects_and_render_requests(project_payload):
+    from hooky.core.editor import DEFAULT_EFFECTS, DEFAULT_SUBTITLE_LAYOUT
+
+    settings = {"subtitle_layout": {**DEFAULT_SUBTITLE_LAYOUT, "font_size": 72, "margin_y": 0.3},
+                "effects": {**DEFAULT_EFFECTS, "zoom": 1.5, "audio_volume": 0.5,
+                            "text_overlay": "café 你好 🥳"}}
+    project_payload["studio"]["hooks"][0].update(settings)
+    created = client.post("/api/projects", json=project_payload)
+    assert created.status_code == 200
+    reopened = client.get("/api/projects/" + created.json()["id"]).json()
+    rendered = client.post("/api/jobs/render_clip", json={
+        "url": "https://example.com/video", "start": 1.5, "end": 12.5, **settings,
+    })
+    assert rendered.status_code == 200
+    request = server._job_manager().jobs[rendered.json()["job_id"]]["request"]
+    for key, value in settings.items():
+        assert reopened["studio"]["hooks"][0][key] == value
+        assert request[key] == value
+
+
+@pytest.mark.parametrize("settings", [
+    {"subtitle_layout": {"margin_y": 0.36}}, {"subtitle_layout": {"bold": 1}},
+    {"effects": {"zoom": 4}}, {"effects": {"text_overlay": "x" * 121}},
+])
+def test_invalid_editor_settings_reject_project_and_render(project_payload, settings):
+    project_payload["studio"]["hooks"][0].update(settings)
+    assert client.post("/api/projects", json=project_payload).status_code == 400
+    response = client.post("/api/jobs/render_clip", json={
+        "url": "https://example.com/video", "start": 1.5, "end": 12.5, **settings,
+    })
+    assert response.status_code == 400
+
+
 def test_projects_survive_history_cleanup_and_server_reopen(project_payload, monkeypatch):
     created = client.post("/api/projects", json=project_payload)
     assert created.status_code == 200

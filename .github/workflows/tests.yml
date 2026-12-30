@@ -124,6 +124,6 @@ jobs:
           python-version: '3.11'
       - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
       - run: python -m pip install uv && uv sync --locked --extra all --extra dev
-      - run: uv run pytest -q tests/test_web_media_smoke.py -m integration --run-integration
+      - run: uv run pytest -q tests/test_web_media_smoke.py tests/test_editor_media_parity.py -m integration --run-integration
         env:
           HOOKY_MEDIA_SMOKE: '1'

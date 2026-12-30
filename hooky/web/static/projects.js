@@ -12,6 +12,7 @@ function projectPayload() {
       hook_quote: hook.hook_quote || "", reason: hook.reason || "", cues: hook.cues || [], caption_edits: hook.caption_edits || [],
       ...(hook.caption_track ? { caption_track: hook.caption_track } : {}),
       selection_method: hook.selection_method || "",
+      ...hookEditorFields(hook),
     })),
     selected_hook: String(selectedHookId), source_duration: Number.isFinite(currentSourceDuration) ? currentSourceDuration : undefined,
     source_width: Number(document.getElementById("crop-x").dataset.width) || undefined,
@@ -66,7 +67,7 @@ function applyProject(project, restoreEdits = false) {
   document.getElementById("project-name").value = project.name;
   selectedHookId = project.studio.selected_hook;
   setFramingMode(project.studio.framing);
-  setSubtitleMode(project.studio.subtitle);
+  setSubtitleMode(project.studio.subtitle, false);
   hydrateAnalysis(job);
   projectBaseline = JSON.stringify(projectPayload());
   if (pending) {
@@ -77,7 +78,7 @@ function applyProject(project, restoreEdits = false) {
     document.getElementById("clip-topic").value = pending.topic;
     document.getElementById("project-name").value = pending.name;
     setFramingMode(pending.framing);
-    setSubtitleMode(pending.subtitle);
+    setSubtitleMode(pending.subtitle, false);
     if (pending.revision !== project.revision) {
       currentProject.revision = pending.revision;
       projectMessage = "This project changed in another tab. Your browser edits were restored. Save as new to keep both versions.";
@@ -127,6 +128,13 @@ async function saveProject(asNew = false) {
     return;
   }
   if (!CURRENT_HOOKS.length || sourceForHooks !== document.getElementById("source-url").value.trim()) return;
+  const invalidEditor = CURRENT_HOOKS.find(hook => editorValidationError(hook));
+  if (invalidEditor) {
+    selectHook(invalidEditor.id);
+    projectMessage = editorValidationError(invalidEditor);
+    updateProjectControls();
+    return;
+  }
   if (!applyTiming()) {
     document.getElementById(document.getElementById("timing-error").dataset.field)?.focus();
     return;

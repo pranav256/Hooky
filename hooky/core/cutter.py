@@ -14,10 +14,11 @@ from uuid import uuid4
 from pathlib import Path
 
 from ..config import AUDIO_NORMALIZATION, CLIP_HEIGHT, CLIP_WIDTH, OUTPUT_DIR, TARGET_FPS
+from .editor import DEFAULT_SUBTITLE_LAYOUT, validate_effects
 from .lowspec import (AUDIO_BITRATE, X264_CRF, X264_PRESET,
                       lowspec_encode_args, lowspec_input_args)
 from .source_text import CueIndex
-from .subtitles import build_ass, FONT_OVERRIDE, STYLES
+from .subtitles import build_ass, build_phrase_ass, FONT_OVERRIDE, STYLES
 from .utils import format_timestamp, has_audio, vertical_crop_filter, get_stream_durations
 from .checkpoints import atomic_json, digest, file_revision, source_id, clip_id
 
@@ -28,6 +29,28 @@ def _subtitles_filter(ass_path: Path) -> str:
     for char in ("'", ":", ",", "[", "]"):
         escaped = escaped.replace(char, "\\" + char)
     return f"subtitles=filename='{escaped}'"
+
+
+def _drawtext_path(path: Path) -> str:
+    escaped = path.as_posix()
+    for char in ("'", ":", ",", "[", "]", ";"):
+        escaped = escaped.replace(char, "\\" + char)
+    return escaped
+
+
+def _drawtext_fontfile(bold: bool = False) -> str:
+    if os.name == "nt":
+        fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        candidates = ("arialbd.ttf", "arial.ttf") if bold else ("arial.ttf",)
+        for name in candidates:
+            font = fonts / name
+            if font.is_file():
+                return f"fontfile='{_drawtext_path(font)}':"
+    return ""
+
+
+def _effect_number(value: float) -> str:
+    return f"{float(value):.6f}".rstrip("0").rstrip(".")
 
 
 _VIDEO_ARGS = [
@@ -57,34 +80,58 @@ class IncompleteRenderError(RuntimeError):
 def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
               ass_path: Path | None = None, framing: str = "center",
               background_height: int = 0, label: str = "", *,
-              crop_x: float = 0.5, crop_y: float = 0.5, draft: bool = False) -> Path:
+              crop_x: float = 0.5, crop_y: float = 0.5, draft: bool = False,
+              effects: dict | None = None) -> Path:
     """Render ``[start, end]`` from the master as a centered 9:16 Reel."""
     if end <= start:
         raise ValueError("clip end must be greater than clip start")
+    duration = end - start
+    fx = validate_effects(effects)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     vf = vertical_crop_filter(framing, background_height, crop_x, crop_y)
+    if fx:
+        vf = "setpts=PTS-STARTPTS," + vf
+    if fx and fx["zoom"] != 1:
+        zoom_width = max(2, round(CLIP_WIDTH * fx["zoom"] / 2) * 2)
+        zoom_height = max(2, round(CLIP_HEIGHT * fx["zoom"] / 2) * 2)
+        vf += f",scale={zoom_width}:{zoom_height}:flags=bicubic,crop={CLIP_WIDTH}:{CLIP_HEIGHT}"
     if draft:
         vf += ",scale=360:640"
+    if fx:
+        if fx["brightness"] != 0 or fx["contrast"] != 1 or fx["saturation"] != 1:
+            vf += (f",eq=brightness={_effect_number(fx['brightness'])}"
+                   f":contrast={_effect_number(fx['contrast'])}"
+                   f":saturation={_effect_number(fx['saturation'])}")
+        fade_in = min(fx["video_fade_in"], duration)
+        fade_out = min(fx["video_fade_out"], duration)
+        if fade_in > 0:
+            vf += f",fade=t=in:st=0:d={fade_in:.3f}"
+        if fade_out > 0:
+            vf += f",fade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}"
     if ass_path is not None:
         vf += f",{_subtitles_filter(ass_path)}"
     if label:
         # The parts renderer supplies only a numeric series label, not source text.
         if not all(char.isdigit() or char in "Part /" for char in label):
             raise ValueError("Unsupported part label")
-        fontfile = ""
-        if os.name == "nt":
-            arial = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arial.ttf"
-            if arial.is_file():
-                font_path = str(arial).replace("\\", "/").replace(":", "\\:")
-                fontfile = f"fontfile='{font_path}':"
-        vf += (f",drawtext={fontfile}text='{label}':fontsize=64:fontcolor=white:"
+        vf += (f",drawtext={_drawtext_fontfile()}text='{label}':fontsize=64:fontcolor=white:"
                "borderw=3:bordercolor=black:x=(w-tw)/2:y=h*0.08")
+    overlay_path: Path | None = None
+    overlay_ass = ""
+    if fx and fx["text_overlay"].strip():
+        overlay_path = out_path.with_name(f".{out_path.stem}.{uuid4().hex}.ass")
+        overlay_ass = build_phrase_ass(
+            [{"start": 0, "end": duration, "text": fx["text_overlay"]}], 0, duration, "clean",
+            {**DEFAULT_SUBTITLE_LAYOUT, "position": fx["text_position"]},
+            width=360 if draft else CLIP_WIDTH, height=640 if draft else CLIP_HEIGHT,
+        )
+        vf += f",{_subtitles_filter(overlay_path)}"
 
     cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
         *lowspec_input_args(),
         "-ss", f"{max(0.0, start):.3f}", "-i", str(video_path),
-        "-t", f"{end - start:.3f}",
+        "-t", f"{duration:.3f}",
         "-map", "0:v:0", "-vf", vf,
         *(_VIDEO_ARGS if not draft else ["-r", "24", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", *lowspec_encode_args()]),
         "-movflags", "+faststart",
@@ -96,22 +143,36 @@ def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
             "-c:a", "aac", "-b:a", AUDIO_BITRATE,
             "-ar", "44100", "-ac", "2",
         ]
+        audio_filters = ["asetpts=PTS-STARTPTS"] if fx else []
         if AUDIO_NORMALIZATION:
-            cmd += ["-af", "loudnorm=I=-14:TP=-1.0:LRA=9"]
+            audio_filters.append("loudnorm=I=-14:TP=-1.0:LRA=9")
+        if fx:
+            if fx["audio_volume"] != 1:
+                audio_filters.append(f"volume={_effect_number(fx['audio_volume'])}")
+            audio_in = min(fx["audio_fade_in"], duration)
+            audio_out = min(fx["audio_fade_out"], duration)
+            if audio_in > 0:
+                audio_filters.append(f"afade=t=in:st=0:d={audio_in:.3f}")
+            if audio_out > 0:
+                audio_filters.append(f"afade=t=out:st={max(0.0, duration - audio_out):.3f}:d={audio_out:.3f}")
+        if audio_filters:
+            cmd += ["-af", ",".join(audio_filters)]
     temporary = out_path.with_name(f".{out_path.stem}.{uuid4().hex}.tmp.mp4")
     cmd.append(str(temporary))
 
     print(f"[clip] Cutting {format_timestamp(start)} -> "
-          f"{format_timestamp(end)} ({end - start:.1f}s)"
+          f"{format_timestamp(end)} ({duration:.1f}s)"
           f"{' +subs' if ass_path else ''} ...")
     try:
+        if overlay_path is not None:
+            overlay_path.write_text(overlay_ass, encoding="utf-8", newline="\n")
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
         if result.returncode != 0:
             raise _ffmpeg_error(result, "render", out_path.name)
-        if not temporary.exists() or not _valid_render(temporary, end - start, require_audio=require_audio):
+        if not temporary.exists() or not _valid_render(temporary, duration, require_audio=require_audio):
             try:
                 observed = ", ".join(f"{kind} {seconds:.3f}s" for kind, seconds in get_stream_durations(temporary).items())
-                detail = f"expected {end - start:.3f}s, got {observed or 'no media streams'}"
+                detail = f"expected {duration:.3f}s, got {observed or 'no media streams'}"
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                 detail = f"could not verify output: {exc}"
             if result.stderr:
@@ -120,6 +181,8 @@ def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
         temporary.replace(out_path)
     finally:
         temporary.unlink(missing_ok=True)
+        if overlay_path is not None:
+            overlay_path.unlink(missing_ok=True)
     print(f"[clip] Saved {out_path.name} "
           f"({out_path.stat().st_size / (1024 * 1024):.1f} MB)")
     return out_path

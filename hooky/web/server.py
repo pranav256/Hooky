@@ -34,6 +34,7 @@ from hooky.web.jobs import JobManager, TERMINAL, prune_cache
 from hooky.doctor import dependency_checks
 from hooky.desktop import open_path
 from hooky.core.subtitles import STYLES
+from hooky.core.editor import clip_identity, validate_effects, validate_subtitle_layout
 from hooky.core.utils import validate_video_url, get_stream_durations
 from hooky.core.source_text import caption_srt, validate_caption_edits, validate_caption_track
 from hooky.web import projects
@@ -255,6 +256,8 @@ def _request_text(data: dict[str, Any], field: str, default: str = "") -> str:
 def _render_options(data: dict[str, Any], settings: dict[str, str] | None = None) -> tuple[str, str]:
     values = _runtime_settings() if settings is None else settings
     style = _request_text(data, "style", (values.get("SUB_STYLE") or "").strip() or "gold").lower()
+    if style == "auto":
+        style = (values.get("SUB_STYLE") or "").strip().lower() or "gold"
     framing = _request_text(data, "framing", "center").lower()
     if style not in STYLES:
         raise HTTPException(status_code=400, detail="Unknown subtitle style.")
@@ -682,6 +685,12 @@ def _clip_payload(data: dict, settings: dict[str, str] | None = None) -> dict:
                 raise ValueError("Reset old caption corrections before replacing the caption track.")
         except (ValueError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
+    for key, validator in (("subtitle_layout", validate_subtitle_layout), ("effects", validate_effects)):
+        if data.get(key) is not None:
+            try:
+                payload[key] = validator(data[key])
+            except (ValueError, OverflowError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
     return payload
 
 
@@ -720,7 +729,7 @@ def _completed_job_clips(job: dict, seen: set[str] | None = None, *, verify: boo
             for index, clip in enumerate(planned):
                 if index in completed:
                     continue
-                identity = hashlib.sha256(f"{source}:{clip['start']}:{clip['end']}".encode()).hexdigest()[:16]
+                identity = clip_identity(clip, source=source)
                 matches = list(root.glob(f"*/reel_*_{job_id}_{identity}.mp4"))
                 if len(matches) > 1:
                     raise HTTPException(status_code=409, detail="More than one output matches this clip. Check Output Gallery before exporting again.")
@@ -824,7 +833,9 @@ async def render_selected_clips(request: Request):
             if (any(clip[key] != expected[key] for key in ("url", "start", "end", "style", "framing", "title"))
                     or any(clip.get(key, 0.5) != expected.get(key, 0.5) for key in ("crop_x", "crop_y"))
                     or any(clip.get(key, []) != expected.get(key, []) for key in ("caption_edits",))
-                    or clip.get("caption_track") != expected.get("caption_track")):
+                    or clip.get("caption_track") != expected.get("caption_track")
+                    or clip.get("subtitle_layout") != expected.get("subtitle_layout")
+                    or clip.get("effects") != expected.get("effects")):
                 raise HTTPException(status_code=400, detail="The clips no longer match this job. Reload history and try again.")
             clip["video_title"] = expected["video_title"]
         recorded, _ = _completed_job_clips(original)

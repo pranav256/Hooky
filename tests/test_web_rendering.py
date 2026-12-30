@@ -114,14 +114,14 @@ def test_batch_progress_keeps_its_position_during_section_retry(tmp_path, monkey
 
 def test_render_uses_edited_caption_text_without_mutating_shared_cues(tmp_path, monkeypatch, media_boundary):
     cues = [{"start": 10, "end": 12, "text": "Wrong name"}, {"start": 12, "end": 14, "text": "Preserved phrase"}]
-    words = Mock(wraps=rendering.caption_words)
-    monkeypatch.setattr(rendering, "caption_words", words)
+    phrase = Mock(wraps=rendering.build_phrase_ass)
+    monkeypatch.setattr(rendering, "build_phrase_ass", phrase)
     payload = {**clip_payload(), "caption_edits": [{"start": 10, "end": 12, "text": "Correct name"}]}
     asyncio.run(rendering.render_clip(payload, {"id": "edited"}, tmp_path / "cache", cues))
-    assert words.call_args.args[0][0]["text"] == "Correct name"
-    assert words.call_args.args[0][1]["text"] == "Preserved phrase"
+    assert phrase.call_args.args[0][0]["text"] == "Correct name"
+    assert phrase.call_args.args[0][1]["text"] == "Preserved phrase"
     assert cues[0]["text"] == "Wrong name"
-    assert "CORRECT" in next((tmp_path / "cache").glob("*.ass")).read_text(encoding="utf-8")
+    assert "CORRECT NAME" in next((tmp_path / "cache").glob("*.ass")).read_text(encoding="utf-8")
 
 
 def test_stale_caption_edits_fail_before_downloading(tmp_path, media_boundary):
@@ -135,11 +135,11 @@ def test_render_uses_retimed_track_and_rejects_stale_source_before_download(tmp_
     cues = [{"start": 10, "end": 14, "text": "Before"}]
     track = {"source": cues, "cues": [{"start": 11, "end": 12, "text": "After split"},
                                        {"start": 12, "end": 13, "text": "Café 😊"}]}
-    words = Mock(wraps=rendering.caption_words)
-    monkeypatch.setattr(rendering, "caption_words", words)
+    phrase = Mock(wraps=rendering.build_phrase_ass)
+    monkeypatch.setattr(rendering, "build_phrase_ass", phrase)
     payload = {**clip_payload(), "caption_track": track}
     asyncio.run(rendering.render_clip(payload, {"id": "track"}, tmp_path / "cache", cues))
-    rendered = words.call_args.args[0]
+    rendered = phrase.call_args.args[0]
     assert [cue["text"] for cue in rendered] == ["After split", "Café 😊"]
     assert rendered[0]["start"] == pytest.approx(0.65)
     assert rendered[1]["end"] == pytest.approx(2.65)
@@ -157,9 +157,7 @@ def test_render_uses_retimed_track_and_rejects_stale_source_before_download(tmp_
 def test_fractional_offsets_overlap_captions_and_unique_atomic_outputs(tmp_path, monkeypatch, media_boundary):
     commands, encoder = media_boundary
     ass = Mock(return_value="ASS test")
-    words = Mock(return_value=[{"word": "test", "start": 0, "end": 1}])
-    monkeypatch.setattr(rendering, "caption_words", words)
-    monkeypatch.setattr(rendering, "build_ass", ass)
+    monkeypatch.setattr(rendering, "build_phrase_ass", ass)
     cues = [{"start": 9, "end": 11, "text": "leading"}, {"start": 12, "end": 15, "text": "trailing"}]
     first = asyncio.run(rendering.render_clip(clip_payload(), {"id": "render_a"}, tmp_path / "cache-a", cues))
     second = asyncio.run(rendering.render_clip(clip_payload(), {"id": "render_b"}, tmp_path / "cache-b", cues))
@@ -170,7 +168,7 @@ def test_fractional_offsets_overlap_captions_and_unique_atomic_outputs(tmp_path,
     assert encoder.call_args.kwargs["start"] == pytest.approx(0.35)
     assert encoder.call_args.kwargs["end"] == pytest.approx(3.6)
     assert encoder.call_args.kwargs["out_path"].is_relative_to(tmp_path / "cache-b")
-    relative = words.call_args.args[0]
+    relative = ass.call_args.args[0]
     assert relative[0]["start"] == 0 and relative[0]["end"] == pytest.approx(0.65)
     assert relative[1]["start"] == pytest.approx(1.65) and relative[1]["end"] == pytest.approx(3.25)
 

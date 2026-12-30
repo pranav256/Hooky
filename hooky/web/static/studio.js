@@ -79,16 +79,14 @@ let activeFramingMode = "auto";
 let activeSubtitleMode = "auto";
 let autoDetectedFraming = "fit";
 let autoDetectedStyle = "gold";
-let currentPreviewMode = "player";
+let currentPreviewMode = "canvas";
 let cachedChannels = [];
 let savedChannels = "[]";
 let channelsLoaded = false;
 let channelsSaving = false;
 let cachedEnvConfig = { raw: "", values: {} };
 let isPlaying = false;
-let wordIdx = 0;
-let clipCues = [], previewWords = [], previewWord;
-let captionTimer = null;
+let clipCues = [];
 let captionExporting = false;
 let envFormBaseline = {};
 let envDraftOperations = [],
@@ -173,6 +171,9 @@ function persistStudio() {
   }
   const edits = CURRENT_HOOKS.length ? CURRENT_HOOKS.slice(0, 100).map((hook) => ({
     id: hook.id,
+    title: hook.title,
+    ...hookEditorFields(hook),
+    ...(hook.editor_drafts ? { editor_drafts: hook.editor_drafts } : {}),
     start: hook.start,
     end: hook.end,
     crop_x: hook.crop_x ?? 0.5,
@@ -232,15 +233,7 @@ function restoreStudio() {
     activeFramingMode = ["auto", "fit", "center"].includes(saved.framing)
       ? saved.framing
       : "auto";
-    activeSubtitleMode = [
-      "auto",
-      "gold",
-      "hormozi",
-      "clean",
-      "minimal",
-      "emerald",
-      "crimson",
-    ].includes(saved.subtitle)
+    activeSubtitleMode = ["auto", ...Object.keys(SUBTITLE_PRESETS)].includes(saved.subtitle)
       ? saved.subtitle
       : "auto";
   } catch {
@@ -302,6 +295,7 @@ document.addEventListener("DOMContentLoaded", () => {
       );
   });
   restoreStudio();
+  initializeEditor();
   document.getElementById("source-url").addEventListener("input", () => {
     persistStudio();
     updateJobControls();
@@ -311,9 +305,12 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const axis of ["x", "y"]) {
     document.getElementById(`crop-${axis}`).addEventListener("input", (event) => {
       const hook = selectedHook();
-      if (hook) hook[`crop_${axis}`] = Number(event.target.value) / 100;
+      if (hook) {
+        recordEditorChange(hook, `crop-${axis}`);
+        hook[`crop_${axis}`] = Number(event.target.value) / 100;
+      }
       applyVisualFramingState();
-      persistStudio();
+      editorChanged();
     });
   }
   document.getElementById("clip-topic").addEventListener("keydown", (event) => {
@@ -346,8 +343,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   switchTab(activeTab);
   setFramingMode(activeFramingMode);
-  setSubtitleMode(activeSubtitleMode);
-  switchPreviewMode("player");
+  setSubtitleMode(activeSubtitleMode, false);
+  switchPreviewMode("canvas");
   renderHooksList();
   updateSelectedHookDetails();
   loadDoctorReport();
@@ -359,7 +356,6 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function switchTab(tabId) {
-  clearTimeout(captionTimer);
   if (activeTab === "studio" && tabId !== "studio") {
     pausePreview(currentPreviewMode);
     document.querySelector("#draft-preview video").pause();
@@ -409,13 +405,22 @@ function setFramingMode(mode) {
   activeFramingMode = mode;
   selectMode("frame", mode);
   applyVisualFramingState();
+  invalidateDraftPreview();
   if (document.readyState !== "loading") persistStudio();
 }
 
-function setSubtitleMode(style) {
+function setSubtitleMode(style, record = true) {
+  const hook = selectedHook();
+  if (record && hook) {
+    if (studioBusy() || sourceChanged()) return;
+    if (hook.style !== style) recordEditorChange(hook);
+    hook.style = style;
+    invalidateDraftPreview();
+  }
   activeSubtitleMode = style;
   selectMode("sub", style);
   prepareSubtitles();
+  if (record) syncEditor();
   if (document.readyState !== "loading") persistStudio();
 }
 
@@ -455,6 +460,7 @@ function applyVisualFramingState() {
 }
 
 function pausePreview(mode) {
+  isPlaying = false;
   const player = mode === "player";
   document.getElementById(player ? "local-source-preview" : "local-source-canvas").pause();
   const frame = document.getElementById(player ? "youtube-embed-frame" : "canvas-video-frame");
@@ -472,13 +478,6 @@ function switchPreviewMode(mode) {
   const localCanvas = document.getElementById("local-source-canvas");
   localCanvas.classList.toggle("hidden", isPlayer || !localCanvas.src);
   document.getElementById("preview-play-btn").hidden = isPlayer;
-  document.getElementById("preview-play-btn").textContent = matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  ).matches
-    ? "Next caption"
-    : isPlaying
-      ? "Pause captions"
-      : "Play captions";
   document
     .getElementById("preview-tab-player")
     .setAttribute("aria-pressed", String(isPlayer));
@@ -491,6 +490,7 @@ function switchPreviewMode(mode) {
   document
     .getElementById("preview-canvas-container")
     .classList.toggle("hidden", isPlayer);
+  updateTimelineClock();
 
   const tabPlayer = document.getElementById("preview-tab-player");
   const tabCanvas = document.getElementById("preview-tab-canvas");
@@ -527,18 +527,20 @@ function selectHook(hookId) {
   list.querySelector('.hook-select[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
   list.children[index].querySelector(".hook-select").setAttribute("aria-pressed", "true");
   selectedHookId = String(hookId);
-  wordIdx = 0;
+  endEditorChange();
   persistStudio();
   updateSelectedHookDetails();
 }
 
 function updateSelectedHookDetails() {
   const hook = selectedHook();
+  const changedHook = activateEditorHook(hook);
   const iframe = document.getElementById("youtube-embed-frame");
   const placeholder = document.getElementById("player-placeholder");
   const timeBadge = document.getElementById("transcript-time-badge");
   document.getElementById("timing-error").textContent = "";
   if (hook) {
+    setSubtitleMode(hook.style || activeSubtitleMode, false);
     document.getElementById("crop-x").value = (hook.crop_x ?? 0.5) * 100;
     document.getElementById("crop-y").value = (hook.crop_y ?? 0.5) * 100;
     applyVisualFramingState();
@@ -550,17 +552,15 @@ function updateSelectedHookDetails() {
     ? "https://www.youtube-nocookie.com/embed/" +
       videoId +
       "?enablejsapi=1" +
-      (hook
-        ? "&start=" + Math.floor(hook.start) + "&end=" + Math.floor(hook.end)
-        : "")
+      (hook ? "&start=" + Math.floor(hook.start) : "")
     : "";
   for (const player of [
     iframe,
     document.getElementById("canvas-video-frame"),
   ]) {
     if (embedUrl && !localMatch) {
-      if (player.getAttribute("src") !== embedUrl) player.src = embedUrl;
-    } else player.removeAttribute("src"); // Empty src can reload Studio inside the frame.
+      if (player.dataset.videoId !== videoId) { player.src = embedUrl; player.dataset.videoId = videoId; }
+    } else { player.removeAttribute("src"); delete player.dataset.videoId; }
     player.classList.toggle("hidden", !embedUrl);
   }
   for (const id of ["local-source-preview", "local-source-canvas"]) {
@@ -568,7 +568,7 @@ function updateSelectedHookDetails() {
     if (localMatch) {
       const path = `/api/sources/${localMatch[1]}/video`;
       if (video.getAttribute("src") !== path) video.src = path;
-      video.currentTime = hook?.start ?? 0;
+      if (changedHook) video.currentTime = previewSourceTime;
     } else if (video.hasAttribute("src")) {
       video.pause();
       video.removeAttribute("src");
@@ -582,9 +582,15 @@ function updateSelectedHookDetails() {
     : "Enter a source URL, then detect hooks or run the pipeline.";
   document.getElementById("timing-start").value = hook?.start ?? "";
   document.getElementById("timing-end").value = hook?.end ?? "";
+  for (const id of ["timing-start", "timing-end"]) {
+    const field = document.getElementById(id);
+    if (Number.isFinite(currentSourceDuration)) field.max = currentSourceDuration; else field.removeAttribute("max");
+  }
   timeBadge.textContent = hook ? hookTimingLabel(hook) : "--:-- - --:--";
   prepareSubtitles();
   renderCaptionEditor();
+  syncEditor();
+  if (changedHook && hook) seekEditor(hook.start);
 }
 
 function editedCaptionCues(hook) {
@@ -609,8 +615,8 @@ function updateCaptionControls() {
   const cues = editedCaptionCues(hook), invalid = invalidCaptions(hook);
   document.getElementById("caption-reset").disabled = locked || !(hook?.caption_edits?.length || hook?.caption_track);
   document.getElementById("caption-download").disabled = locked || captionExporting || !cues.some(cue => cue.start < hook.end && cue.end > hook.start) || invalid;
-  document.getElementById("draft-render-btn").disabled = locked || !hook || invalidCaptions(hook);
-  document.getElementById("caption-undo").disabled = locked || !hook?.captionUndo;
+  document.getElementById("draft-render-btn").disabled = locked || !hook || invalid || Boolean(editorValidationError(hook));
+  document.getElementById("caption-undo").disabled = locked || !hook || !historyFor(hook).undo.length;
   for (const [id, delta] of [["caption-earlier", -0.1], ["caption-later", 0.1]])
     document.getElementById(id).disabled = locked || invalid || !shiftCaptionCues(cues, delta, currentSourceDuration);
   document.querySelectorAll(".caption-phrase").forEach(row => updateCaptionActions(Number(row.dataset.index)));
@@ -661,7 +667,7 @@ function renderCaptionEditor() {
 function editCaption(index, field) {
   const hook = selectedHook(), cue = editedCaptionCues(hook)[index];
   if (!cue || field.disabled) return;
-  delete hook.captionUndo;
+  recordEditorChange(hook, `caption-text-${index}`);
   if (hook.caption_track) hook.caption_track.cues[index] = { ...cue, text: field.value };
   else {
     const original = hook.cues[index];
@@ -676,19 +682,20 @@ function editCaption(index, field) {
   updateCaptionControls();
   const alert = document.getElementById("studio-alert");
   if (!invalid && alert.textContent.startsWith("Correct caption text or timing")) alert.classList.add("hidden");
-  wordIdx = 0;
   prepareSubtitles();
+  renderTimeline(); invalidateDraftPreview(); updateEditorControls();
 }
 function editCaptionTiming(index, edge, field) {
   const hook = selectedHook();
   if (!hook || field.disabled || !["start", "end"].includes(edge)) return;
   const cues = editedCaptionCues(hook).map(cue => ({ ...cue }));
+  recordEditorChange(hook, `caption-${edge}-${index}`);
   cues[index][edge] = field.value === "" ? null : Number(field.value);
   hook.caption_track = { source: hook.cues, cues };
   hook.caption_edits = [];
-  delete hook.captionUndo;
   const saved = persistStudio();
   prepareSubtitles();
+  renderTimeline(); invalidateDraftPreview(); updateEditorControls();
   updateCaptionControls();
   for (const name of ["start", "end"])
     document.getElementById(`caption-${name}-${index}`).setAttribute("aria-invalid", String(!validCaptionCue(cues[index], currentSourceDuration)));
@@ -718,26 +725,19 @@ function applyCaptionTool(action, index) {
     message = `All captions moved 0.1 seconds ${action}.`;
   }
   if (!updated) return;
-  hook.captionUndo = { edits: hook.caption_edits || [], track: hook.caption_track };
+  recordEditorChange(hook);
   hook.caption_track = { source: hook.cues, cues: updated };
   hook.caption_edits = [];
   const saved = persistStudio();
   prepareSubtitles();
   renderCaptionEditor();
+  renderTimeline(); invalidateDraftPreview(); updateEditorControls();
   document.getElementById("caption-edit-status").textContent = message +
     (saved ? " Saved in this browser." : " Kept for this session. Browser storage is unavailable.");
   (document.getElementById(`caption-${index ?? 0}`) || document.getElementById("caption-search")).focus();
 }
 function undoCaptionChange() {
-  const hook = selectedHook();
-  if (!hook?.captionUndo || studioBusy() || sourceChanged()) return;
-  hook.caption_edits = hook.captionUndo.edits;
-  if (hook.captionUndo.track) hook.caption_track = hook.captionUndo.track;
-  else delete hook.caption_track;
-  delete hook.captionUndo;
-  persistStudio();
-  prepareSubtitles();
-  renderCaptionEditor();
+  undoEditor();
   document.getElementById("caption-edit-status").textContent = "Caption change undone.";
   document.getElementById("caption-search").focus();
 }
@@ -775,66 +775,35 @@ async function downloadCaptions() {
 function resetCaptions() {
   const hook = selectedHook();
   if (!hook || studioBusy() || sourceChanged()) return;
+  recordEditorChange(hook);
   hook.caption_edits = [];
   delete hook.caption_track;
-  delete hook.captionUndo;
   persistStudio();
-  wordIdx = 0;
   prepareSubtitles();
   renderCaptionEditor();
+  renderTimeline(); invalidateDraftPreview(); updateEditorControls();
   document.getElementById("caption-edit-status").textContent = "Original captions restored.";
   const alert = document.getElementById("studio-alert");
   if (alert.textContent.startsWith("Correct caption text or timing")) alert.classList.add("hidden");
   document.getElementById("caption-search").focus();
 }
 
-// Resolve the clip once per edit. Playback only changes the current word.
 function prepareSubtitles() {
-  const hook = selectedHook();
-  const previewElem = document.getElementById("canvas-subtitle-preview");
-  clipCues = [];
-  previewWords = [];
-  previewWord = null;
-  if (!hook) {
-    previewElem.innerHTML =
-      '<span class="text-slate-500">Subtitle preview will appear here</span>';
-    return;
-  }
-
-  const style =
-    activeSubtitleMode === "auto" ? autoDetectedStyle : activeSubtitleMode;
-  editedCaptionCues(hook).forEach((cue, index) => {
-    if (!validCaptionCue(cue) || cue.end <= hook.start || cue.start >= hook.end) return;
-    clipCues.push({ ...cue, index });
-    previewWords.push(...(cue.text.match(/\S+/g) || []));
-  });
-  if (!previewWords.length) {
-    previewWords = hook.words?.length ? hook.words : (hook.title || "Hooky clip").toUpperCase().split(/\s+/);
-  }
-  const classes = {
-    gold: "text-[#ffd166] font-medium text-sm",
-    hormozi: "bg-[#ffff00] text-black px-1.5 py-0.5 font-bold uppercase text-sm",
-    emerald: "text-[#6ee7b7] font-medium underline decoration-1",
-    crimson: "text-[#ef4444] font-medium text-sm",
-    minimal: "text-slate-100 border-b border-white",
-  };
-  const word = document.createElement("span");
-  word.className = classes[style] || "text-white bg-black/80 px-2 py-0.5 border border-white/20";
-  previewWord = document.createTextNode("");
-  word.append(previewWord);
-  if (style === "gold" || style === "emerald") {
-    const title = document.createElement("span");
-    title.className = "text-white";
-    title.textContent = hook.title || "";
-    previewElem.replaceChildren(title, " ", word);
-  } else previewElem.replaceChildren(word);
+  const hook = selectedHook(), preview = document.getElementById("canvas-subtitle-preview");
+  clipCues = editedCaptionCues(hook).filter(cue => validCaptionCue(cue, currentSourceDuration) && cue.end > hook.start && cue.start < hook.end);
+  const phrase = document.createElement("span");
+  phrase.style.color = "inherit";
+  phrase.style.backgroundColor = "inherit";
+  preview.replaceChildren(phrase);
   renderSubtitles();
+  applyEditorPreview();
 }
 
 function renderSubtitles() {
-  if (!previewWord) return;
-  const word = previewWords[wordIdx % previewWords.length];
-  previewWord.data = typeof word === "object" ? word.word || word.text || "" : word;
+  const hook = selectedHook(), phrase = document.querySelector("#canvas-subtitle-preview > span");
+  if (!phrase) return;
+  const cue = clipCues.find(cue => cue.start <= previewSourceTime && cue.end > previewSourceTime);
+  phrase.textContent = hook ? cue?.text || "" : "Subtitle preview will appear here";
 }
 
 function hookTimingLabel(hook) {
@@ -915,66 +884,63 @@ function renderHooksList() {
 }
 
 function scheduleCaptionPreview() {
-  clearTimeout(captionTimer);
-  if (
-    !isPlaying ||
-    document.hidden ||
-    activeTab !== "studio" ||
-    currentPreviewMode !== "canvas" ||
-    !CURRENT_HOOKS.length ||
-    matchMedia("(prefers-reduced-motion: reduce)").matches
-  )
-    return;
-  captionTimer = setTimeout(() => {
-    wordIdx++;
-    renderSubtitles();
-    scheduleCaptionPreview();
-  }, 380);
+  if (document.hidden || activeTab !== "studio") pausePreview(currentPreviewMode);
+  renderSubtitles();
 }
 document.addEventListener("visibilitychange", scheduleCaptionPreview);
-function togglePreviewPlayback() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    wordIdx++;
-    renderSubtitles();
-    document.getElementById("preview-play-btn").textContent = "Next caption";
-    return;
+async function togglePreviewPlayback() {
+  const hook = selectedHook();
+  if (!hook || studioBusy() || sourceChanged()) return;
+  if (previewSourceTime < hook.start || previewSourceTime >= hook.end) seekEditor(hook.start);
+  const local = document.getElementById(currentPreviewMode === "player" ? "local-source-preview" : "local-source-canvas");
+  if (local.hasAttribute("src")) {
+    if (!local.paused) local.pause();
+    else {
+      try {
+        if (currentPreviewMode === "canvas") local.muted = false;
+        await local.play();
+      }
+      catch { document.getElementById("editor-status").textContent = "Playback could not start. Check source access or render a draft."; }
+    }
+  } else {
+    const frame = document.getElementById(currentPreviewMode === "player" ? "youtube-embed-frame" : "canvas-video-frame");
+    if (frame.hasAttribute("src")) {
+      isPlaying = !isPlaying;
+      frame.contentWindow?.postMessage(JSON.stringify({ event: "command", func: isPlaying ? "playVideo" : "pauseVideo", args: [] }), "https://www.youtube-nocookie.com");
+    }
   }
-  isPlaying = !isPlaying;
-  scheduleCaptionPreview();
-  document.getElementById("preview-play-btn").textContent = isPlaying
-    ? "Pause captions"
-    : "Play captions";
-  document
-    .getElementById("preview-play-btn")
-    .setAttribute("aria-pressed", String(isPlaying));
+  updateTimelineClock();
 }
-function validTiming(start, end) {
+function validTiming(start, end, duration = currentSourceDuration) {
   return (
-    Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start
+    Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start && end <= duration
   );
 }
 function hookTiming(start, end) {
   return { start, end, start_fmt: formatSecondsToMMSS(start), end_fmt: formatSecondsToMMSS(end),
     duration: (end - start).toFixed(1) + "s" };
 }
-function setHookTiming(start, end) {
+function setHookTiming(start, end, group = "") {
   const hook = selectedHook();
   const alert = document.getElementById("timing-error");
   if (!hook) {
     alert.textContent = "Select a moment before editing timing.";
     return false;
   }
+  if (studioBusy() || sourceChanged()) return false;
   if (!validTiming(start, end)) {
     const invalidStart = !Number.isFinite(start) || start < 0;
     alert.textContent = invalidStart
       ? "Start must be finite and zero or later."
-      : "End must be finite and follow start.";
+      : "End must follow start and stay within the source duration.";
     alert.dataset.field = invalidStart ? "timing-start" : "timing-end";
     return false;
   }
   alert.textContent = "";
   if (hook.start === start && hook.end === end) return true;
+  recordEditorChange(hook, group);
   Object.assign(hook, hookTiming(start, end));
+  invalidateDraftPreview();
   persistStudio();
   updateSelectedHookDetails();
   const card = document.querySelector('.hook-select[aria-pressed="true"]')?.closest(".hook-card");
@@ -1063,10 +1029,11 @@ function updateJobControls() {
     jobStarting || sourceUploading || Boolean(activeJobId) || projectLoading;
   document.getElementById("local-video-file").disabled = busy;
   document.getElementById("clip-topic").disabled = jobStarting || sourceUploading || Boolean(activeJobId) || projectLoading;
-  document.querySelectorAll(".studio-overrides button, .hook-select, #timing-start, #timing-end").forEach((control) => { control.disabled = projectLoading; });
+  document.querySelectorAll(".studio-overrides button, .hook-select, #timing-start, #timing-end, .timing-controls button, .timing-nudges button, .crop-position-controls input, .crop-position-controls button, #preview-play-btn").forEach((control) => { control.disabled = busy || changedSource; });
   updateProjectControls();
   document.querySelectorAll(".caption-phrase textarea, .caption-phrase input").forEach((field) => { field.disabled = busy || changedSource; });
   updateCaptionControls();
+  updateEditorControls();
   document
     .querySelectorAll("[data-export-hook]")
     .forEach((button) => (button.disabled = busy || changedSource));
@@ -1209,7 +1176,7 @@ function hydrateAnalysis(job, restoreEdits = false) {
   document.getElementById("source-url").value = source;
   selectedAnalysisId = job.id;
   CURRENT_HOOKS = Array.isArray(job.result?.hooks)
-    ? job.result.hooks.slice(0, 100).map((hook) => ({ ...hook }))
+    ? job.result.hooks.slice(0, 100).map((hook) => ({ ...hook, title: editorClipTitle(hook.title), style: hook.style || activeSubtitleMode }))
     : [];
   currentSourceVideoTitle = job.result?.video_title || "";
   currentSourceDuration = Number.isFinite(job.result?.source_duration) && job.result.source_duration > 0 ? job.result.source_duration : Infinity;
@@ -1231,6 +1198,9 @@ function hydrateAnalysis(job, restoreEdits = false) {
       const edits = Array.isArray(edit.caption_edits) ? edit.caption_edits.slice(0, 200) : [];
       const times = edits.length ? new Set(hook.cues?.map(cue => `${cue.start}:${cue.end}`)) : null;
       Object.assign(hook, hookTiming(edit.start, edit.end), {
+        ...(typeof edit.title === "string" ? { title: editorClipTitle(edit.title) } : {}),
+        ...hookEditorFields({ ...edit, style: ["auto", ...Object.keys(SUBTITLE_PRESETS)].includes(edit.style) ? edit.style : hook.style }),
+        ...(edit.editor_drafts && typeof edit.editor_drafts === "object" ? { editor_drafts: restoreEditorDrafts(edit.editor_drafts) } : {}),
         crop_x: Number.isFinite(edit.crop_x) ? Math.max(0, Math.min(1, edit.crop_x)) : 0.5,
         crop_y: Number.isFinite(edit.crop_y) ? Math.max(0, Math.min(1, edit.crop_y)) : 0.5,
         export_selected: Boolean(edit.export_selected),
@@ -1326,7 +1296,7 @@ async function loadJobs() {
     const analysis = jobs.find(
       (job) => job.id === selectedAnalysisId && job.status === "completed",
     );
-    if (analysis) {
+    if (analysis && !CURRENT_HOOKS.length) {
       const currentSource = document.getElementById("source-url").value;
       hydrateAnalysis(analysis, true);
       if (currentSource !== sourceForHooks)
@@ -1521,11 +1491,13 @@ function setBatchSelection(id, selected) {
   persistStudio();
 }
 function resetCrop() {
-  document.getElementById("crop-x").value = document.getElementById("crop-y").value = 50;
   const hook = selectedHook();
+  if (!hook || studioBusy() || sourceChanged()) return;
+  recordEditorChange(hook);
+  document.getElementById("crop-x").value = document.getElementById("crop-y").value = 50;
   if (hook) hook.crop_x = hook.crop_y = 0.5;
   applyVisualFramingState();
-  persistStudio();
+  editorChanged();
 }
 async function uploadLocalVideo(event) {
   const file = event.target.files?.[0];
@@ -1577,7 +1549,8 @@ async function forgetLocalVideo() {
 }
 function selectedClipPayload(hook) {
   return { id: hook.id, start: Number(hook.start), end: Number(hook.end), title: hook.title || "Hooky Reel",
-    style: activeSubtitleMode === "auto" ? autoDetectedStyle : activeSubtitleMode,
+    ...hookEditorFields(hook),
+    style: (hook.style || activeSubtitleMode) === "auto" ? autoDetectedStyle : hook.style || activeSubtitleMode,
     framing: activeFramingMode === "auto" ? autoDetectedFraming : activeFramingMode,
     crop_x: hook.crop_x ?? 0.5, crop_y: hook.crop_y ?? 0.5,
     ...(hook.caption_edits?.length ? { caption_edits: hook.caption_edits } : {}),
@@ -1587,8 +1560,8 @@ async function renderSelectedClips() {
   if (!applyTiming()) return;
   const clips = CURRENT_HOOKS.filter((hook) => hook.export_selected);
   if (!clips.length || sourceForHooks !== document.getElementById("source-url").value.trim()) return;
-  const invalid = clips.find((hook) => !validTiming(Number(hook.start), Number(hook.end)) || invalidCaptions(hook));
-  if (invalid) { selectHook(invalid.id); return appendConsoleLog("[error] Fix invalid timing or captions on each selected clip before exporting."); }
+  const invalid = clips.find((hook) => !validTiming(Number(hook.start), Number(hook.end)) || invalidCaptions(hook) || editorValidationError(hook));
+  if (invalid) { selectHook(invalid.id); return appendConsoleLog("[error] Fix invalid timing, captions or effects on each selected clip before exporting."); }
   const url = document.getElementById("source-url").value.trim();
   const shared = selectedClipPayload(clips[0]);
   await startJob("batch", "/api/jobs/batch", { url, style: shared.style, framing: shared.framing,
@@ -1596,7 +1569,7 @@ async function renderSelectedClips() {
 }
 async function renderDraftPreview() {
   const hook = selectedHook();
-  if (!hook || studioBusy() || sourceChanged() || invalidCaptions(hook) || !applyTiming()) return;
+  if (!hook || studioBusy() || sourceChanged() || invalidCaptions(hook) || editorValidationError(hook) || !applyTiming()) return;
   const payload = { url: document.getElementById("source-url").value.trim(), ...selectedClipPayload(hook), video_title: currentSourceVideoTitle };
   await startJob("draft", "/api/jobs/draft", payload);
 }
@@ -1629,6 +1602,11 @@ async function renderSingleHookById(hookId) {
     appendConsoleLog("[error] Correct caption text or timing before exporting, or reset captions.");
     document.querySelector('#dialogue-lines-box [aria-invalid="true"]')?.focus();
     return;
+  }
+  if (editorValidationError(hook)) {
+    selectHook(hook.id);
+    document.querySelector('[data-editor-group][aria-invalid="true"]')?.focus();
+    return appendConsoleLog("[error] " + editorValidationError(hook));
   }
   await startJob("render_clip", "/api/jobs/render_clip", {
     url,
@@ -1701,7 +1679,7 @@ async function retryJob(job) {
     return triggerAnalyze();
   }
   if (job.type === "make") return triggerMakePipeline();
-  if (!validTiming(Number(job.start), Number(job.end)))
+  if (!validTiming(Number(job.start), Number(job.end), Infinity))
     return appendConsoleLog("[error] Select a moment and export it again.");
   await startJob("render_clip", "/api/jobs/render_clip", {
     url: source,
@@ -1711,13 +1689,17 @@ async function retryJob(job) {
     video_title: job.video_title || "",
     framing: job.framing || "fit",
     style: job.style || "gold",
+    subtitle_layout: job.subtitle_layout ?? null,
+    effects: job.effects ?? null,
+    crop_x: job.crop_x ?? 0.5,
+    crop_y: job.crop_y ?? 0.5,
     ...(job.caption_edits ? { caption_edits: job.caption_edits } : {}),
     ...(job.caption_track ? { caption_track: job.caption_track } : {}),
   });
 }
 window.addEventListener("pagehide", () => {
   pageLeaving = true;
-  clearTimeout(captionTimer);
+  pausePreview(currentPreviewMode);
   pollController?.abort();
 });
 
