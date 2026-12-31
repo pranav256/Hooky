@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hooky.web import analyzer
+from pivocut.web import analyzer
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ def test_empty_source_is_not_cached_as_success(tmp_path, monkeypatch, source):
 
 
 def test_whisper_fallback_reused_and_language_respected(tmp_path, monkeypatch, source):
-    from hooky.core import subtitles
+    from pivocut.core import subtitles
     monkeypatch.setenv("SUBTITLE_SOURCE", "whisper")
     monkeypatch.setenv("SUB_LANG", "fr")
     words = [{"start": 1, "end": 1.3, "word": "Bonjour"},

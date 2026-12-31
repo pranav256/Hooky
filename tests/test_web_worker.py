@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hooky import config
-from hooky.web import worker
+from pivocut import config
+from pivocut.web import worker
 
 
 def test_short_source_ranked_scenes_stay_inside_media_and_refresh_duration():
-    from hooky.web.analyzer import extract_ranked_scenes
+    from pivocut.web.analyzer import extract_ranked_scenes
 
     cues = [{"start": 0, "end": 12, "text": "This startup lesson explains why talking to customers first saves your team time and money."}]
     hooks = extract_ranked_scenes(cues, 12)
@@ -21,7 +21,7 @@ def test_short_source_ranked_scenes_stay_inside_media_and_refresh_duration():
 
 
 def test_ai_suggestions_are_bounded_and_overlaps_removed():
-    from hooky.web.analyzer import _bound_hooks
+    from pivocut.web.analyzer import _bound_hooks
 
     hooks = _bound_hooks([
         {"start": 0, "end": 110}, {"start": 80, "end": 100},
@@ -32,7 +32,7 @@ def test_ai_suggestions_are_bounded_and_overlaps_removed():
 
 
 def test_worker_only_publishes_changed_progress_and_final_state(tmp_path, monkeypatch, capsys):
-    from hooky.web import analyzer
+    from pivocut.web import analyzer
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(worker.os, "environ", os.environ.copy())
 
@@ -54,7 +54,7 @@ def test_worker_only_publishes_changed_progress_and_final_state(tmp_path, monkey
 
 
 def test_batch_worker_emits_immediate_clip_checkpoint(tmp_path, monkeypatch, capsys):
-    from hooky.web import rendering
+    from pivocut.web import rendering
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(worker.os, "environ", os.environ.copy())
 
@@ -76,7 +76,7 @@ def test_batch_worker_emits_immediate_clip_checkpoint(tmp_path, monkeypatch, cap
 
 @pytest.mark.parametrize("target", ["https://example.com/video", "local:" + "a" * 32])
 def test_make_worker_publishes_outputs_after_clip_failure(tmp_path, monkeypatch, capsys, target):
-    from hooky.web import rendering
+    from pivocut.web import rendering
 
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(worker.os, "environ", os.environ.copy())
@@ -98,7 +98,7 @@ def test_make_worker_publishes_outputs_after_clip_failure(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("outcome", ["success", "ai_fallback", "source_failure", "metadata_failure"])
 def test_analysis_worker_publishes_job_progress_and_result(tmp_path, monkeypatch, capsys, outcome):
-    from hooky.web import analyzer
+    from pivocut.web import analyzer
 
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(worker.os, "environ", os.environ.copy())
@@ -208,7 +208,7 @@ def test_empty_cli_job_cannot_claim_another_workers_output(tmp_path, monkeypatch
 @pytest.mark.parametrize("kind", ["render_clip", "draft"])
 @pytest.mark.parametrize("url", ["local:" + "a" * 32, "https://example.com/video"], ids=["local", "remote"])
 def test_render_worker_delegates_source_preparation_to_shared_renderer(tmp_path, monkeypatch, kind, url):
-    from hooky.web import analyzer, rendering
+    from pivocut.web import analyzer, rendering
 
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(worker.os, "environ", os.environ.copy())

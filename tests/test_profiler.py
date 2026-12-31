@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from hooky.core import logbook
-from hooky.setup import profiler as system_profiler
+from pivocut.core import logbook
+from pivocut.setup import profiler as system_profiler
 
 
 def test_disabled_profile_is_a_noop(tmp_path: Path, monkeypatch) -> None:

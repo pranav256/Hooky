@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from hooky import cli
-from hooky import doctor
-from hooky.core import downloader
+from pivocut import cli
+from pivocut import doctor
+from pivocut.core import downloader
 
 
 def test_doctor_without_url_reports_local_auth_status_only(monkeypatch, capsys) -> None:
@@ -92,7 +92,7 @@ def test_auth_status_validates_metadata_without_reading_cookie_contents(
 def test_doctor_help_is_local_and_does_not_probe(capsys) -> None:
     assert cli._doctor(["--help"]) == 0
     output = capsys.readouterr().out
-    assert "Usage: hooky doctor [dependencies|youtube [URL]]" in output
+    assert "Usage: pivocut doctor [dependencies|youtube [URL]]" in output
 
 
 def test_dependency_doctor_renders_mocked_local_checks(monkeypatch, capsys) -> None:

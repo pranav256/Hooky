@@ -4,7 +4,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
-from hooky.core import cutter
+from pivocut.core import cutter
 
 
 def test_incomplete_render_reports_duration_and_preserves_existing_output(tmp_path, monkeypatch):
@@ -225,7 +225,7 @@ def test_batch_refreshes_when_a_referenced_local_asset_changes(tmp_path, monkeyp
 
 
 def test_batch_supports_more_than_200_generated_one_word_captions(tmp_path, monkeypatch):
-    from hooky.core.creative import plan_edit
+    from pivocut.core.creative import plan_edit
 
     source = tmp_path / "source.mp4"
     source.write_bytes(b"source")

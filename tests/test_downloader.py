@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from hooky.core import downloader
+from pivocut.core import downloader
 
 
 @pytest.fixture(autouse=True)

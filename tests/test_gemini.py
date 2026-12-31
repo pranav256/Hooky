@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from hooky.core import gemini as g
+from pivocut.core import gemini as g
 
 
 @pytest.fixture(autouse=True)

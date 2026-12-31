@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hooky.web import rendering
-from hooky.core.utils import vertical_crop_filter
+from pivocut.web import rendering
+from pivocut.core.utils import vertical_crop_filter
 
 
 @pytest.fixture
@@ -312,7 +312,7 @@ def test_make_continues_after_failed_clip_and_checkpoints_each_outcome(tmp_path,
 
 
 def test_manual_caption_track_is_downloaded_without_playlist_traversal(tmp_path, monkeypatch):
-    from hooky.web import analyzer
+    from pivocut.web import analyzer
     monkeypatch.setattr(analyzer, "yt_dlp_auth_args", lambda: [])
     commands = []
     async def manual_captions(*args, **kwargs):

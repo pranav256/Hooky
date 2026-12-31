@@ -4,9 +4,9 @@ import subprocess
 
 import pytest
 
-from hooky.core.editor import clip_identity, validate_effects, validate_subtitle_layout
-from hooky.core.source_text import apply_caption_edits, validate_caption_edits
-from hooky.core.subtitles import build_phrase_ass, words_to_captions
+from pivocut.core.editor import clip_identity, validate_effects, validate_subtitle_layout
+from pivocut.core.source_text import apply_caption_edits, validate_caption_edits
+from pivocut.core.subtitles import build_phrase_ass, words_to_captions
 
 
 def timed_cue():
@@ -98,7 +98,7 @@ def test_invalid_creative_effects_are_rejected(settings):
 
 
 def test_composition_duration_and_captions_follow_reordered_cuts():
-    from hooky.core.composition import composition_duration, remap_caption_cues
+    from pivocut.core.composition import composition_duration, remap_caption_cues
 
     fx = {"segments": [{"start": 2, "end": 3}, {"start": 1, "end": 2}]}
     assert composition_duration(0, 10, fx) == 2
@@ -112,7 +112,7 @@ def test_composition_duration_and_captions_follow_reordered_cuts():
 
 
 def test_partial_word_trim_keeps_only_the_matching_token_highlight():
-    from hooky.core.composition import emphasis_zoom_keyframes, remap_caption_cues
+    from pivocut.core.composition import emphasis_zoom_keyframes, remap_caption_cues
 
     remapped = remap_caption_cues([timed_cue()], 2.2, 2.8)
     assert remapped[0]["words"] == [{"start": 0, "end": pytest.approx(0.3), "word": "world"}]
@@ -126,7 +126,7 @@ def test_partial_word_trim_keeps_only_the_matching_token_highlight():
 
 
 def test_emphasis_at_end_of_reordered_cut_stays_inside_composition():
-    from hooky.core.composition import composition_duration, emphasis_zoom_keyframes, remap_caption_cues
+    from pivocut.core.composition import composition_duration, emphasis_zoom_keyframes, remap_caption_cues
 
     effects = {"segments": [{"start": 0, "end": 0.2}, {"start": 2, "end": 2.5}]}
     duration = composition_duration(0, 3, effects)
@@ -137,7 +137,7 @@ def test_emphasis_at_end_of_reordered_cut_stays_inside_composition():
 
 
 def test_auto_zoom_resolves_a_fractional_endpoint_only_once():
-    from hooky.core.composition import emphasis_zoom_keyframes, validate_effect_timing
+    from pivocut.core.composition import emphasis_zoom_keyframes, validate_effect_timing
 
     duration = 15.2 - 10
     effects = validate_effects({"auto_zoom": True, "keyframes": [{"time": 0}, {"time": 5.2, "zoom": 2}]})
@@ -148,7 +148,7 @@ def test_auto_zoom_resolves_a_fractional_endpoint_only_once():
 
 
 def test_motion_interpolation_and_auto_emphasis_use_only_real_words():
-    from hooky.core.composition import emphasis_zoom_keyframes, motion_at
+    from pivocut.core.composition import emphasis_zoom_keyframes, motion_at
 
     effects = validate_effects({"keyframes": [{"time": 0, "zoom": 1}, {"time": 3, "zoom": 2}]})
     assert motion_at(effects, 1.5) == {"zoom": 1.5, "x": 0.5, "y": 0.5}
@@ -161,7 +161,7 @@ def test_motion_interpolation_and_auto_emphasis_use_only_real_words():
 
 
 def test_auto_zoom_preserves_overlapping_ramp_crossovers_and_zoom_cap():
-    from hooky.core.composition import emphasis_zoom_keyframes, motion_at
+    from pivocut.core.composition import emphasis_zoom_keyframes, motion_at
 
     cue = {"start": 0, "end": 2, "text": "yes yes", "words": [
         {"start": 0.1, "end": 0.5, "word": "yes"}, {"start": 0.75, "end": 1, "word": "yes"}]}
@@ -172,7 +172,7 @@ def test_auto_zoom_preserves_overlapping_ramp_crossovers_and_zoom_cap():
 
 
 def test_timing_validation_and_draft_truncation_preserve_saved_input():
-    from hooky.core.composition import bound_effects, validate_effect_timing
+    from pivocut.core.composition import bound_effects, validate_effect_timing
 
     fx = validate_effects({"segments": [{"start": 0, "end": 12}], "overlays": [
         {"kind": "text", "text": "late", "start": 8, "end": 12}],
@@ -187,14 +187,14 @@ def test_timing_validation_and_draft_truncation_preserve_saved_input():
 
 
 def test_draft_keeps_all_64_motion_keys_when_no_truncation_is_needed():
-    from hooky.core.composition import bound_effects
+    from pivocut.core.composition import bound_effects
 
     fx = validate_effects({"keyframes": [{"time": i / 10, "zoom": 1 + i / 64} for i in range(64)]})
     assert validate_effects(bound_effects(fx, 10)) == fx
 
 
 def test_builtin_stickers_are_vector_layers_with_timed_position_and_alpha():
-    from hooky.core.subtitles import build_overlay_ass
+    from pivocut.core.subtitles import build_overlay_ass
 
     ass = build_overlay_ass([{"kind": "sticker", "text": "star", "start": 0.5, "end": 1,
                              "x": 0.25, "y": 0.5, "size": 90, "opacity": 0.5}], 2)
@@ -203,10 +203,10 @@ def test_builtin_stickers_are_vector_layers_with_timed_position_and_alpha():
 
 
 def test_composition_rejects_unresolved_media_before_running_ffmpeg(tmp_path, monkeypatch):
-    from hooky.core.composition import render_composition
+    from pivocut.core.composition import render_composition
 
     called = []
-    monkeypatch.setattr("hooky.core.cutter.subprocess.run", lambda *args, **kwargs: called.append(args))
+    monkeypatch.setattr("pivocut.core.cutter.subprocess.run", lambda *args, **kwargs: called.append(args))
     with pytest.raises(ValueError, match="unavailable"):
         render_composition(tmp_path / "base.mp4", 0, 3, tmp_path / "out.mp4", framing="center",
                            crop_x=0.5, crop_y=0.5, draft=True,
@@ -215,7 +215,7 @@ def test_composition_rejects_unresolved_media_before_running_ffmpeg(tmp_path, mo
 
 
 def test_large_motion_filter_falls_back_only_after_an_unsupported_option(tmp_path, monkeypatch):
-    from hooky.core import cutter
+    from pivocut.core import cutter
 
     commands = []
     def encode(command, **kwargs):

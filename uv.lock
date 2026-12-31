@@ -814,7 +814,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hooky"
+name = "pivocut"
 version = "1.0.0"
 source = { editable = "." }
 

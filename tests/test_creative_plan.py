@@ -1,11 +1,11 @@
 import pytest
 
-from hooky.core.creative import plan_edit
-from hooky.core.composition import validate_effect_timing
-from hooky.core.source_text import caption_words, validate_caption_edits
-from hooky.options import PipelineOptions
-from hooky.pipeline_cli import build_parser
-from hooky.core.subtitles import build_phrase_ass
+from pivocut.core.creative import plan_edit
+from pivocut.core.composition import validate_effect_timing
+from pivocut.core.source_text import caption_words, validate_caption_edits
+from pivocut.options import PipelineOptions
+from pivocut.pipeline_cli import build_parser
+from pivocut.core.subtitles import build_phrase_ass
 
 
 def timed(text, start=10, step=0.4):
@@ -128,7 +128,7 @@ def test_cli_selects_dynamic_or_basic_editing():
 
 
 def test_make_help_explains_editing_without_credentials_or_preflight(monkeypatch, capsys):
-    from hooky import cli
+    from pivocut import cli
 
     monkeypatch.setattr(cli, "_preflight", lambda **kwargs: pytest.fail("help must stay offline"))
     with pytest.raises(SystemExit) as result:

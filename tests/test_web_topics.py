@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hooky.web import analyzer, worker
-from hooky import config
+from pivocut.web import analyzer, worker
+from pivocut import config
 
 
 @pytest.fixture

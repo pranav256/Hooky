@@ -1,8 +1,8 @@
 """Offline coverage for shared media utilities."""
 import pytest
 
-from hooky.core import utils
-from hooky.core.utils import validate_video_url
+from pivocut.core import utils
+from pivocut.core.utils import validate_video_url
 
 
 @pytest.mark.parametrize("url", [

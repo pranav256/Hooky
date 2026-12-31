@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from hooky.web import analyzer, rendering
+from pivocut.web import analyzer, rendering
 
 
 def timed_cue():

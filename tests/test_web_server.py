@@ -8,11 +8,11 @@ import hashlib
 import pytest
 from unittest.mock import AsyncMock, Mock
 from fastapi.testclient import TestClient
-from hooky.web import server
-from hooky.web.server import app, get_web_token
+from pivocut.web import server
+from pivocut.web.server import app, get_web_token
 
 TOKEN = get_web_token()
-client = TestClient(app, headers={"X-Hooky-Token": TOKEN})
+client = TestClient(app, headers={"X-Pivocut-Token": TOKEN})
 unauthed_client = TestClient(app)
 
 
@@ -50,11 +50,11 @@ def isolated_studio(tmp_path, monkeypatch):
 def test_index_endpoint():
     response = unauthed_client.get("/")
     assert response.status_code == 200
-    assert "Hooky Studio" in response.text
+    assert "Pivocut Studio" in response.text
     # Verify auth token was injected into HTML
     assert TOKEN in response.text
     # Verify auth cookie is set
-    assert response.cookies.get("hooky_token") == TOKEN
+    assert response.cookies.get("pivocut_token") == TOKEN
 
 
 def test_topic_and_caption_edits_survive_validated_job_requests():
@@ -376,7 +376,7 @@ def test_uploaded_audio_track_keeps_opaque_reference_and_playable_mime(monkeypat
 
 
 def test_audio_track_rejects_silent_video_and_removes_the_upload(monkeypatch):
-    monkeypatch.setattr("hooky.web.sources.probe_media", lambda path: {"streams": [{"codec_type": "video"}]})
+    monkeypatch.setattr("pivocut.web.sources.probe_media", lambda path: {"streams": [{"codec_type": "video"}]})
     response = client.post("/api/sources?kind=audio", content=b"fixture", headers={"X-Filename": "silent.mp4"})
     assert response.status_code == 400 and "audio" in response.json()["detail"]
     assert not list((server._job_manager().directory.parent / "web_sources").iterdir())
@@ -537,7 +537,7 @@ def test_token_auth_enforcement():
     assert "Unauthorized" in res.json().get("detail", "")
 
     # With invalid token -> 401
-    bad_res = fresh_client.get("/api/doctor", headers={"X-Hooky-Token": "invalid_bad_token"})
+    bad_res = fresh_client.get("/api/doctor", headers={"X-Pivocut-Token": "invalid_bad_token"})
     assert bad_res.status_code == 401
 
     # With valid token query param -> 200
@@ -549,7 +549,7 @@ def test_token_auth_enforcement():
     assert good_res.status_code == 200
 
     # With valid token cookie -> 200
-    cookie_client = TestClient(app, cookies={"hooky_token": TOKEN})
+    cookie_client = TestClient(app, cookies={"pivocut_token": TOKEN})
     cookie_res = cookie_client.get("/api/doctor")
     assert cookie_res.status_code == 200
 
@@ -589,7 +589,7 @@ def test_download_all_keeps_finished_clips_and_cleans_archive(monkeypatch):
     assert TestClient(app).get("/api/outputs/download-all").status_code == 401
     response = client.get("/api/outputs/download-all")
     assert response.status_code == 200
-    assert 'filename="hooky-clips.zip"' in response.headers["content-disposition"]
+    assert 'filename="pivocut-clips.zip"' in response.headers["content-disposition"]
     with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
         assert bundle.namelist() == ["output-1/session/reel.mp4", "output-2/session/reel.mp4"]
         assert all(bundle.read(name) == b"video" * 400 for name in bundle.namelist())
@@ -630,7 +630,7 @@ def test_env_roundtrip():
     assert "raw" in initial
     assert "values" in initial
 
-    test_key = "HOOKY_TEST_VAR"
+    test_key = "PIVOCUT_TEST_VAR"
     test_val = "verified_12345"
     payload = {"values": {test_key: test_val}}
     save_res = client.post("/api/env", json=payload)
@@ -690,7 +690,7 @@ def test_cors_and_json_content_type():
 
 @pytest.mark.parametrize("origin", ["https://evil.example", "null", "http://localhost.evil.example", "http://[::1].evil.example"])
 def test_foreign_origin_cannot_mutate_sources_even_with_cookie_auth(origin):
-    cookies = TestClient(app, cookies={"hooky_token": TOKEN})
+    cookies = TestClient(app, cookies={"pivocut_token": TOKEN})
     response = cookies.post("/api/channels", json={"channels": ["@unwanted"]}, headers={"Origin": origin})
     assert response.status_code == 403
     assert not server._configured_path("CHANNELS_FILE").exists()
@@ -933,7 +933,7 @@ def test_prior_output_root_remains_streamable_after_settings_change():
 
 
 def test_settings_atomic_replace_failure_preserves_file_and_environment(monkeypatch):
-    from hooky.setup import storage
+    from pivocut.setup import storage
     server.ENV_FILE.write_text("CUSTOM=original\n", encoding="utf-8")
     environment = server.os.environ.copy()
     def fail_replace(*args):
@@ -948,13 +948,13 @@ def test_settings_atomic_replace_failure_preserves_file_and_environment(monkeypa
 
 def test_unchanged_generated_web_token_does_not_request_restart(monkeypatch):
     monkeypatch.setattr(server, "DOTENV_KEYS", set())
-    server.os.environ["HOOKY_WEB_TOKEN"] = "generated-token"
-    monkeypatch.setattr(server, "_STABLE_SETTINGS", {"STATE_DIR": "", "HOOKY_WEB_TOKEN": "generated-token", "IG_SESSION_FILE": ""})
+    server.os.environ["PIVOCUT_WEB_TOKEN"] = "generated-token"
+    monkeypatch.setattr(server, "_STABLE_SETTINGS", {"STATE_DIR": "", "PIVOCUT_WEB_TOKEN": "generated-token", "IG_SESSION_FILE": ""})
     response = client.post("/api/env", json={"values": {"CUSTOM": "new"}})
     assert response.status_code == 200
     assert response.json()["restart_required"] == []
-    changed = client.post("/api/env", json={"values": {"HOOKY_WEB_TOKEN": "new-token"}})
-    assert changed.json()["restart_required"] == ["HOOKY_WEB_TOKEN"]
+    changed = client.post("/api/env", json={"values": {"PIVOCUT_WEB_TOKEN": "new-token"}})
+    assert changed.json()["restart_required"] == ["PIVOCUT_WEB_TOKEN"]
 
 
 @pytest.mark.parametrize("key,value", [
@@ -1093,7 +1093,7 @@ def test_caption_track_round_trips_projects_and_render_requests(project_payload)
 
 
 def test_editor_overrides_round_trip_projects_and_render_requests(project_payload):
-    from hooky.core.editor import DEFAULT_EFFECTS, DEFAULT_SUBTITLE_LAYOUT
+    from pivocut.core.editor import DEFAULT_EFFECTS, DEFAULT_SUBTITLE_LAYOUT
 
     settings = {"subtitle_layout": {**DEFAULT_SUBTITLE_LAYOUT, "font_size": 72, "margin_y": 0.3},
                 "effects": {**DEFAULT_EFFECTS, "zoom": 1.5, "audio_volume": 0.5,
@@ -1199,7 +1199,7 @@ def test_project_api_rejects_unauthenticated_access_and_path_traversal(project_p
 
 def test_concurrent_project_updates_allow_only_one_writer(project_payload):
     from concurrent.futures import ThreadPoolExecutor
-    from hooky.web import projects
+    from pivocut.web import projects
     directory = server._job_manager().directory.parent / "web_projects"
     project = projects.save_project(directory, project_payload)
     project_payload["revision"] = 1
@@ -1214,7 +1214,7 @@ def test_concurrent_project_updates_allow_only_one_writer(project_payload):
 
 
 def test_cover_uses_only_finished_outputs_and_validates_options(monkeypatch):
-    from hooky.web import covers
+    from pivocut.web import covers
 
     root = server.PROJECT_ROOT / "old-output"
     root.mkdir()

@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const context = vm.createContext({ console, currentSourceDuration: 60, editedCaptionCues: hook => hook.cues || [] });
 for (const name of ["caption-tools.js", "editor.js", "creative-editor.js"])
-  vm.runInContext(readFileSync(join(__dirname, "../hooky/web/static/", name), "utf8"), context);
+  vm.runInContext(readFileSync(join(__dirname, "../pivocut/web/static/", name), "utf8"), context);
 const run = code => vm.runInContext(code, context);
 const plain = code => JSON.parse(run("JSON.stringify(" + code + ")"));
 

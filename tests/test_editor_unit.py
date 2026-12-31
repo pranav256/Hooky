@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from hooky.core.editor import clip_identity, validate_effects, validate_subtitle_layout
+from pivocut.core.editor import clip_identity, validate_effects, validate_subtitle_layout
 
 
 def test_legacy_output_identity_is_unchanged():
@@ -50,7 +50,7 @@ def test_overlay_retains_unicode_and_supported_whitespace():
 
 
 def test_text_overlay_uses_wrapped_subtitle_rendering_and_cleans_up(tmp_path, monkeypatch):
-    from hooky.core import cutter
+    from pivocut.core import cutter
 
     observed = {}
     def encode(command, **kwargs):

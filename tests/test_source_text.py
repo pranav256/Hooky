@@ -1,9 +1,9 @@
 ﻿"""Timestamped caption parsing tests; no network needed."""
 from pathlib import Path
 
-from hooky.core.highlights import _build_prompt
-from hooky.core.source_text import caption_words, parse_caption_file, sidecar_caption_file
-from hooky.core.source_text import apply_caption_edits, validate_caption_edits
+from pivocut.core.highlights import _build_prompt
+from pivocut.core.source_text import caption_words, parse_caption_file, sidecar_caption_file
+from pivocut.core.source_text import apply_caption_edits, validate_caption_edits
 import pytest
 
 
@@ -101,7 +101,7 @@ def test_caption_editor_rejects_invalid_input(edits):
 
 
 def test_cue_index_excludes_touching_edges_and_preserves_nested_cues():
-    from hooky.core.source_text import CueIndex
+    from pivocut.core.source_text import CueIndex
 
     cues = [{"start": 0, "end": 2}, {"start": 2, "end": 4}, {"start": 4, "end": 6}]
     assert CueIndex(cues).overlapping(2, 4) == [cues[1]]

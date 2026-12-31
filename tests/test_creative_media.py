@@ -1,18 +1,18 @@
 """Small local exports exercise creative layers without downloads or model calls."""
 from __future__ import annotations
 
-import os
+from pivocut.compat import env
 from pathlib import Path
 import subprocess
 
 import pytest
 
-from hooky.core.cutter import cut_clip
-from hooky.core.subtitles import build_phrase_ass
-from hooky.core.utils import get_stream_durations
+from pivocut.core.cutter import cut_clip
+from pivocut.core.subtitles import build_phrase_ass
+from pivocut.core.utils import get_stream_durations
 
 pytestmark = [pytest.mark.integration,
-              pytest.mark.skipif(os.environ.get("HOOKY_MEDIA_SMOKE") != "1", reason="Set HOOKY_MEDIA_SMOKE=1")]
+              pytest.mark.skipif(env("PIVOCUT_MEDIA_SMOKE") != "1", reason="Set PIVOCUT_MEDIA_SMOKE=1")]
 
 
 @pytest.fixture
@@ -131,7 +131,7 @@ def test_external_track_stays_in_the_corner_during_primary_zoom(tmp_path, creati
 
 
 def test_batch_applies_saved_edits_and_keeps_completed_variants(tmp_path, creative_source, monkeypatch):
-    from hooky.core import cutter
+    from pivocut.core import cutter
 
     monkeypatch.delenv("SUB_FONT_SIZE", raising=False)
     monkeypatch.delenv("SUB_MAX_WORDS", raising=False)

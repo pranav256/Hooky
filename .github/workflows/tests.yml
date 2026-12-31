@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       website_revision:
-        description: 'Compatible Hooky-website commit containing browser workflow script (full SHA)'
+        description: 'Compatible Pivocut-website commit containing browser workflow script (full SHA)'
         required: false
         type: string
       media_smoke:
@@ -30,7 +30,7 @@ jobs:
       - name: Install package and development tools
         run: python -m pip install uv && uv sync --locked --extra all --extra dev
       - name: Compile
-        run: uv run python -m compileall -q hooky tests
+        run: uv run python -m compileall -q pivocut hooky tests
       - name: Test
         run: uv run pytest -q
       - name: Shell syntax
@@ -68,49 +68,49 @@ jobs:
         run: uv run pytest -q
 
   browser:
-    if: ${{ inputs.website_revision != '' || vars.HOOKY_WEBSITE_REVISION != '' }}
+    if: ${{ inputs.website_revision != '' || vars.PIVOCUT_WEBSITE_REVISION != '' || vars.HOOKY_WEBSITE_REVISION != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      WEBSITE_REVISION: ${{ inputs.website_revision || vars.HOOKY_WEBSITE_REVISION }}
+      WEBSITE_REVISION: ${{ inputs.website_revision || vars.PIVOCUT_WEBSITE_REVISION || vars.HOOKY_WEBSITE_REVISION }}
     steps:
       - name: Validate paired revision
         run: '[[ "$WEBSITE_REVISION" =~ ^[0-9a-fA-F]{40}$ ]]'
       - uses: actions/checkout@v4
         with:
-          path: Hooky-engine
+          path: Pivocut
       - uses: actions/checkout@v4
         with:
-          repository: pranav256/Hooky-website
+          repository: pranav256/Pivocut-website
           ref: ${{ env.WEBSITE_REVISION }}
-          path: Hooky-website
+          path: Pivocut-website
           lfs: true
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: Hooky-website/package-lock.json
+          cache-dependency-path: Pivocut-website/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install browser hosts
         run: |
           python -m pip install uv
-          cd Hooky-engine
+          cd Pivocut
           uv sync --locked --extra all --extra dev
-          cd ../Hooky-website
+          cd ../Pivocut-website
           npm ci
           npx playwright install --with-deps chromium
           npm run build
       - name: Deterministic browser matrix
-        working-directory: Hooky-website
+        working-directory: Pivocut-website
         run: npm run check:browser-ci
       - name: Upload browser evidence
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: engine-browser-failure
-          path: Hooky-website/.design-review/
+          path: Pivocut-website/.design-review/
           include-hidden-files: true
 
   media-smoke:
@@ -126,4 +126,4 @@ jobs:
       - run: python -m pip install uv && uv sync --locked --extra all --extra dev
       - run: uv run pytest -q tests/test_web_media_smoke.py tests/test_editor_media_parity.py tests/test_creative_media.py -m integration --run-integration
         env:
-          HOOKY_MEDIA_SMOKE: '1'
+          PIVOCUT_MEDIA_SMOKE: '1'

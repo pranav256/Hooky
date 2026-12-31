@@ -1,0 +1,42 @@
+/* Generated from brand.json by scripts/brand-assets.cjs. */
+:root {
+  color-scheme: dark;
+  --pivocut-bg: #150d14;
+  --pivocut-panel: #231a21;
+  --pivocut-raised: #392831;
+  --pivocut-text: #fff7ed;
+  --pivocut-muted: #d4c4c8;
+  --pivocut-line: #846f78;
+  --pivocut-accent: #ffb48b;
+  --pivocut-on-accent: #26100a;
+  --pivocut-success: #bde7ba;
+  --pivocut-danger: #ffb5b7;
+  --pivocut-deep: var(--pivocut-bg);
+  --pivocut-secondary: var(--pivocut-muted);
+  --pivocut-violet: var(--pivocut-muted);
+  --pivocut-radius: 1rem;
+  --pivocut-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --pivocut-display: "Arial Black", "Arial", sans-serif;
+  --pivocut-mono: ui-monospace, Consolas, monospace;
+  --pivocut-shadow: 0 14px 44px rgb(15 6 12 / 12%);
+  --bg-deep: var(--pivocut-deep); --bg-page: var(--pivocut-bg);
+  --card: var(--pivocut-panel); --raised: var(--pivocut-raised); --raised-hover: var(--pivocut-raised);
+  --hairline: var(--pivocut-line); --hairline-hover: var(--pivocut-text);
+  --text-primary: var(--pivocut-text); --text-secondary: var(--pivocut-muted); --text-muted: var(--pivocut-muted);
+  --accent: var(--pivocut-accent); --accent-dim: color-mix(in srgb, var(--pivocut-accent) 8%, transparent);
+  --danger: var(--pivocut-danger); --font-sans: var(--pivocut-sans); --font-mono: var(--pivocut-mono);
+}
+:root[data-theme="light"] { color-scheme: light;
+  --pivocut-bg: #fff9f6;
+  --pivocut-panel: #ffffff;
+  --pivocut-raised: #ffe6d7;
+  --pivocut-text: #241719;
+  --pivocut-muted: #684e50;
+  --pivocut-line: #b09790;
+  --pivocut-accent: #9a3b17;
+  --pivocut-on-accent: #fff7ed;
+  --pivocut-success: #225738;
+  --pivocut-danger: #a0202b;
+}
+.appearance-control { display: inline-flex; align-items: center; gap: .5rem; font: .75rem var(--pivocut-mono); color: var(--pivocut-muted); }
+.appearance-control select { min-height: 44px; max-width: 7rem; padding: .5rem; border: 1px solid var(--pivocut-line); border-radius: var(--pivocut-radius); background: var(--pivocut-panel); color: var(--pivocut-text); cursor: pointer; }

@@ -35,7 +35,7 @@ def test_synthetic_clip_has_instagram_shape_subtitles_and_audio(tmp_path: Path) 
         "-c:a", "aac", "-shortest", str(source),
     ])
 
-    from hooky.core.cutter import cut_all_clips
+    from pivocut.core.cutter import cut_all_clips
 
     words = [
         {"start": 0.2, "end": 0.6, "word": "hello"},
@@ -70,10 +70,10 @@ def test_synthetic_clip_has_instagram_shape_subtitles_and_audio(tmp_path: Path) 
 
 def test_story_parts_join_ranges_preserve_audio_and_resume(tmp_path: Path) -> None:
     """Two numbered parts; the first joins two non-contiguous source ranges."""
-    from hooky.core.utils import get_duration
-    from hooky.options import PartsOptions
-    from hooky.parts.planner import plan_parts
-    from hooky.parts.renderer import render_part
+    from pivocut.core.utils import get_duration
+    from pivocut.options import PartsOptions
+    from pivocut.parts.planner import plan_parts
+    from pivocut.parts.renderer import render_part
 
     source = tmp_path / "story.mp4"
     _run([

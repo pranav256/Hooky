@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from hooky import config
-from hooky.core import gemini
-from hooky.web import analyzer, worker
+from pivocut import config
+from pivocut.core import gemini
+from pivocut.web import analyzer, worker
 
 
 @pytest.mark.parametrize("sdk_available", [True, False])
@@ -21,7 +21,7 @@ def test_health_check_returns_failure_without_exiting(monkeypatch, sdk_available
 def test_analysis_without_ai_configuration_keeps_transcript_fallback(tmp_path, monkeypatch, sdk_available, topic):
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(analyzer, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setenv("HOOKY_WEB_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("PIVOCUT_WEB_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(gemini, "_load_genai", lambda: sdk_available)
     monkeypatch.setattr(gemini, "GEMINI_API_KEY", "")
     cues = [{"start": i * 2, "end": i * 2 + 2, "text": "A useful idea about code."} for i in range(30)]

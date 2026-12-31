@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="hooky/web/static/favicon.svg" width="64" height="64" alt="Hooky logo">
+  <img src="pivocut/web/static/favicon.svg" width="64" height="64" alt="Pivocut logo">
 </p>
 
-<h1 align="center">Hooky</h1>
+<h1 align="center">Pivocut</h1>
 
 <p align="center">
   <strong>Find the good parts. Make them shorts.</strong><br>
@@ -19,12 +19,12 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> &middot;
   <a href="#your-first-clip">Your first clip</a> &middot;
-  <a href="https://hoooky.vercel.app/docs">Documentation</a>
+  <a href="https://pivocut.vercel.app/docs">Documentation</a>
 </p>
 
-![Hooky Studio with source input, moment selection, and a portrait preview](docs/images/engine_studio.png)
+![Pivocut Studio with source input, moment selection, and a portrait preview](docs/images/engine_studio.png)
 
-Bring a podcast, interview, lesson, or local video. Hooky helps you find a moment, tighten the timing, frame it for a phone, and export a captioned 9:16 MP4. Use the browser when you want to edit each clip, or the CLI when you have a batch ready to go.
+Bring a podcast, interview, lesson, or local video. Pivocut helps you find a moment, tighten the timing, frame it for a phone, and export a captioned 9:16 MP4. Use the browser when you want to edit each clip, or the CLI when you have a batch ready to go.
 
 - **Find a starting point.** Ask Gemini for narrative hooks or search the transcript for a topic such as `startup mistakes`.
 - **Make the cut yours.** Adjust boundaries, move the portrait crop, correct captions, and render a quick draft before the final export.
@@ -41,8 +41,8 @@ Have Git, Python 3.10 or newer, and a [Gemini API key](https://aistudio.google.c
 ### Windows (PowerShell)
 
 ```powershell
-git clone https://github.com/pranav256/Hooky-engine.git
-cd Hooky-engine
+git clone https://github.com/pranav256/Pivocut.git
+cd Pivocut
 Set-ExecutionPolicy -Scope Process Bypass
 .\main.ps1
 ```
@@ -50,8 +50,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 ### Linux & macOS
 
 ```bash
-git clone https://github.com/pranav256/Hooky-engine.git
-cd Hooky-engine
+git clone https://github.com/pranav256/Pivocut.git
+cd Pivocut
 ./main.sh
 ```
 
@@ -59,7 +59,7 @@ Follow the setup prompt to add your key. The launcher creates `.env` from the ex
 
 Need to revisit setup? Run `./main.sh setup` or `.\main.ps1 setup`. Run `doctor` to check local tools; it reports a missing key separately and does not make a live Gemini call. After setup, `python main.py` is another way to open Studio.
 
-> **Launcher vs. installed command:** The launchers open Studio with no arguments. The installed `hooky` command with no arguments processes pending entries from `links.txt`; use `hooky web` to open Studio explicitly.
+> **Launcher vs. installed command:** The launchers open Studio with no arguments. The installed `pivocut` command with no arguments processes pending entries from `links.txt`; use `pivocut web` to open Studio explicitly.
 
 ## Your first clip
 
@@ -86,9 +86,9 @@ Projects are explicit saves. Browser-session recovery does not update them autom
 <details>
 <summary>More of the workspace: settings and channel radar</summary>
 
-![Hooky settings editor](docs/images/engine_settings.png)
+![Pivocut settings editor](docs/images/engine_settings.png)
 
-![Hooky channel radar](docs/images/engine_radar.png)
+![Pivocut channel radar](docs/images/engine_radar.png)
 
 Edit runtime settings in the browser and manage the channels that feed your next batch.
 
@@ -147,7 +147,7 @@ The editing stage uses local transcript data without another model request. Its 
 ./main.sh number-parts cartoon.mp4
 ```
 
-Parts preserve source order and export without queuing to Instagram. Story mode uses spoken evidence; number-only mode skips Whisper and subtitles but still uses Gemini. See the [parts guide](hooky/parts/README.md) for options, outputs, and recovery.
+Parts preserve source order and export without queuing to Instagram. Story mode uses spoken evidence; number-only mode skips Whisper and subtitles but still uses Gemini. See the [parts guide](pivocut/parts/README.md) for options, outputs, and recovery.
 
 ### Commands at a glance
 
@@ -258,7 +258,9 @@ uv run pytest
 
 The offline suite covers pipeline logic, settings, file safety, and Studio process cleanup with temporary state and mocked services. CI runs on Ubuntu and Windows.
 
-Optional local-media checks: `uv run pytest --run-integration`. Enable the Studio synthetic media smoke with `HOOKY_MEDIA_SMOKE=1` (PowerShell: `$env:HOOKY_MEDIA_SMOKE='1'`). These checks use FFmpeg/FFprobe and do not call YouTube, Gemini, or Instagram. Browser workflows live in the [sibling website repository](https://github.com/pranav256/Hooky-website); its README explains the isolated hosts and paired CI revisions.
+Existing installations can still use `hooky`, `hooky-parts`, `python -m hooky`, and `hooky` imports. The implementation and new commands use `pivocut`. `PIVOCUT_*` settings take precedence over their `HOOKY_*` aliases. Existing `.hooky-state` folders, output paths, Studio projects, queues, browser preferences, and legacy Studio authentication remain readable without moving or deleting user files.
+
+Optional local-media checks: `uv run pytest --run-integration`. Enable the Studio synthetic media smoke with `PIVOCUT_MEDIA_SMOKE=1` (PowerShell: `$env:PIVOCUT_MEDIA_SMOKE='1'`). These checks use FFmpeg/FFprobe and do not call YouTube, Gemini, or Instagram. Browser workflows live in the [sibling website repository](https://github.com/pranav256/Pivocut-website); its README explains the isolated hosts and paired CI revisions.
 
 ## Contributing
 

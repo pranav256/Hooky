@@ -1,10 +1,10 @@
-# Hooky product milestones
+# Pivocut product milestones
 
 ## Direction
 
 The working audience is an independent creator turning interviews, lessons and podcasts into short clips. This is a provisional product assumption based on the existing workflow. Keep media and edits local where supported, make failures recoverable and keep Android independent of a desktop. The owner requested engine and Android capability parity, with the website explaining what actually ships.
 
-OpusClip's official captions, editor and reframing pages are research references. Their advertised accuracy, speed and audience metrics have not been tested here. No comparative quality result exists. Do not claim that Hooky outperforms it.
+OpusClip's official captions, editor and reframing pages are research references. Their advertised accuracy, speed and audience metrics have not been tested here. No comparative quality result exists. Do not claim that Pivocut outperforms it.
 
 ## Milestone 1
 
@@ -63,7 +63,7 @@ The real-worker media fixture covers restart, missing required audio, confirmati
 
 ## Delivery
 
-The milestone review PRs are [engine and Studio #2](https://github.com/pranav256/Hooky/pull/2), [Android #1](https://github.com/pranav256/hooky-android/pull/1) and [website #2](https://github.com/pranav256/hooky-website/pull/2). All three merged on December 29, 2026 after their exact revisions passed required checks and had no unresolved review threads. Milestones 1 and 2 passed the recorded local and hosted checks, including explicit paired browser and media runs. The owner authorized merging verified work and continuing through the shared TODO list. New revision outcomes belong in their PRs and the shared handoff. Optional paired jobs may be skipped until compatible revision inputs are supplied.
+The milestone review PRs are [engine and Studio #2](https://github.com/pranav256/Pivocut/pull/2), [Android #1](https://github.com/pranav256/pivocut-android/pull/1) and [website #2](https://github.com/pranav256/pivocut-website/pull/2). All three merged on December 29, 2026 after their exact revisions passed required checks and had no unresolved review threads. Milestones 1 and 2 passed the recorded local and hosted checks, including explicit paired browser and media runs. The owner authorized merging verified work and continuing through the shared TODO list. New revision outcomes belong in their PRs and the shared handoff. Optional paired jobs may be skipped until compatible revision inputs are supplied.
 
 These PRs include earlier approved immersive UI, cover and recovery changes carried in the working trees. Android includes the existing offline speech dependency and version-5 storage migration. The SRT addition itself adds no dependency or schema change. Any signed public release remains a separate action.
 

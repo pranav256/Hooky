@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from hooky import config, pipeline_cli as cli
-from hooky.core import queue as post_queue
-from hooky.platforms import instagram
+from pivocut import config, pipeline_cli as cli
+from pivocut.core import queue as post_queue
+from pivocut.platforms import instagram
 
 
 @pytest.fixture(autouse=True)
@@ -253,8 +253,8 @@ def test_hard_crash_leaves_hold_and_os_releases_poster_lock(tmp_path):
 import os, sys
 from pathlib import Path
 from types import SimpleNamespace
-from hooky import pipeline_cli as cli
-from hooky.core import queue as q
+from pivocut import pipeline_cli as cli
+from pivocut.core import queue as q
 q.QUEUE_FILE = Path(sys.argv[1])
 q.POST_HOURS = ''
 cli.is_configured = lambda: True

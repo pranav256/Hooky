@@ -1,10 +1,10 @@
-# Hooky Main All-in-One Runner & Setup (Windows)
+# Pivocut Main All-in-One Runner & Setup (Windows)
 # Usage:
 #   .\main.ps1          -> Auto-setup if needed, launch Web Studio, open browser
 #   .\main.ps1 web      -> Launch Web Studio (http://127.0.0.1:8000)
 #   .\main.ps1 make     -> Run autonomous batch pipeline
 #   .\main.ps1 doctor   -> Run system health checks
-#   .\main.ps1 <cmd>    -> Pass any command to Hooky CLI
+#   .\main.ps1 <cmd>    -> Pass any command to Pivocut CLI
 
 param(
     [switch] $SkipFfmpeg,
@@ -39,7 +39,7 @@ function Refresh-Path {
 if (-not $SkipFfmpeg -and (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or
         -not (Get-Command ffprobe -ErrorAction SilentlyContinue))) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Write-Host "[hooky] Installing FFmpeg via winget..." -ForegroundColor Cyan
+        Write-Host "[pivocut] Installing FFmpeg via winget..." -ForegroundColor Cyan
         Invoke-Checked "winget" @("install", "--id", "Gyan.FFmpeg.Shared", "-e", "--accept-source-agreements", "--accept-package-agreements")
         Refresh-Path
     } else {
@@ -59,7 +59,7 @@ if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $uvCommand = $candidate
         } else {
-            Write-Host "[hooky] Installing uv package manager..." -ForegroundColor Cyan
+            Write-Host "[pivocut] Installing uv package manager..." -ForegroundColor Cyan
             irm https://astral.sh/uv/install.ps1 | iex
             if (Test-Path -LiteralPath $candidate -PathType Leaf) {
                 $uvCommand = $candidate
@@ -69,7 +69,7 @@ if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
             }
         }
     }
-    Write-Host "[hooky] Setting up Python virtual environment and dependencies..." -ForegroundColor Cyan
+    Write-Host "[pivocut] Setting up Python virtual environment and dependencies..." -ForegroundColor Cyan
     Invoke-Checked $uvCommand @("sync", "--extra", "all")
 }
 
@@ -79,34 +79,34 @@ $EnvExample = Join-Path $Root ".env.example"
 $isInteractive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
 if ($ConfigureEnv) {
-    Write-Host "`n[hooky] Launching interactive setup wizard..." -ForegroundColor Cyan
-    & $Python -m hooky setup --redo
+    Write-Host "`n[pivocut] Launching interactive setup wizard..." -ForegroundColor Cyan
+    & $Python -m pivocut setup --redo
 } elseif (-not (Test-Path -LiteralPath $EnvFile)) {
     if (Test-Path -LiteralPath $EnvExample) {
         Copy-Item -LiteralPath $EnvExample -Destination $EnvFile
-        Write-Host "[hooky] Created .env configuration from template." -ForegroundColor Green
+        Write-Host "[pivocut] Created .env configuration from template." -ForegroundColor Green
     }
     if ($isInteractive -and -not $SkipSetup) {
-        Write-Host "`n[hooky] First-time setup detected." -ForegroundColor Cyan
-        $answer = Read-Host "[hooky] Would you like to configure your API keys and environment settings now? (Y/n)"
+        Write-Host "`n[pivocut] First-time setup detected." -ForegroundColor Cyan
+        $answer = Read-Host "[pivocut] Would you like to configure your API keys and environment settings now? (Y/n)"
         if ($answer -ne 'n' -and $answer -ne 'N') {
-            & $Python -m hooky setup
+            & $Python -m pivocut setup
         }
     }
 } elseif ($isInteractive -and -not $SkipSetup) {
     $isLaunching = ($CommandArgs.Count -eq 0) -or ($CommandArgs[0] -in @("web", "make", "parts", "post", "ui", "portal", "serve"))
     if ($isLaunching) {
-        $answer = Read-Host "[hooky] Would you like to review or update your .env settings before launch? (y/N)"
+        $answer = Read-Host "[pivocut] Would you like to review or update your .env settings before launch? (y/N)"
         if ($answer -eq 'y' -or $answer -eq 'Y' -or $answer -eq 'yes') {
-            & $Python -m hooky setup --redo
+            & $Python -m pivocut setup --redo
         }
     }
 }
 
-$env:HOOKY_LAUNCHER_PROMPTED = "1"
+$env:PIVOCUT_LAUNCHER_PROMPTED = "1"
 
 # 4. Determine command: if no arguments provided, default to launching Web Studio ('web')
 [string[]]$RunArgs = if ($CommandArgs.Count -eq 0) { @("web") } else { $CommandArgs }
 
-Write-Host "`n[hooky] Launching Hooky ($($RunArgs -join ' '))...`n" -ForegroundColor Green
-& $Python -m hooky @RunArgs
+Write-Host "`n[pivocut] Launching Pivocut ($($RunArgs -join ' '))...`n" -ForegroundColor Green
+& $Python -m pivocut @RunArgs

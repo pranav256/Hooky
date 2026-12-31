@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
 
 const tools = {};
-runInNewContext(readFileSync(join(__dirname, "../hooky/web/static/caption-tools.js"), "utf8"), tools);
+runInNewContext(readFileSync(join(__dirname, "../pivocut/web/static/caption-tools.js"), "utf8"), tools);
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("split uses the Android code point timing and keeps the source unchanged", () => {

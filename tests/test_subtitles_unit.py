@@ -1,5 +1,5 @@
 """Fast regression tests for subtitle timing and style rendering."""
-from hooky.core.subtitles import build_ass, build_phrase_ass
+from pivocut.core.subtitles import build_ass, build_phrase_ass
 
 
 def dialogue(ass: str) -> list[str]:
@@ -68,7 +68,7 @@ def test_karaoke_uses_next_word_onset_without_accumulated_rounding_drift() -> No
 
 
 def test_all_subtitle_styles_build_valid_ass() -> None:
-    from hooky.core.subtitles import STYLES
+    from pivocut.core.subtitles import STYLES
     words = [{"start": 1.0, "end": 1.5, "word": "Hello"}, {"start": 1.5, "end": 2.0, "word": "World"}]
     for style_name in STYLES:
         ass = build_ass(words, 0.0, 3.0, style_name)

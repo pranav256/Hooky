@@ -5,7 +5,7 @@ import array
 import asyncio
 import json
 import math
-import os
+from pivocut.compat import env
 from pathlib import Path
 import subprocess
 
@@ -15,7 +15,7 @@ from test_web_media_smoke import local_media
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(os.environ.get("HOOKY_MEDIA_SMOKE") != "1", reason="Set HOOKY_MEDIA_SMOKE=1"),
+    pytest.mark.skipif(env("PIVOCUT_MEDIA_SMOKE") != "1", reason="Set PIVOCUT_MEDIA_SMOKE=1"),
 ]
 
 
@@ -41,7 +41,7 @@ def audio_rms(path: Path, time: float) -> float:
 
 @pytest.fixture
 def render(tmp_path, monkeypatch, local_media):
-    from hooky.web import rendering
+    from pivocut.web import rendering
 
     monkeypatch.setattr(rendering, "OUTPUT_DIR", tmp_path / "output")
 
@@ -54,7 +54,7 @@ def render(tmp_path, monkeypatch, local_media):
         output = cache / relative if payload["draft"] else rendering.OUTPUT_DIR / relative
         subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(output), "-f", "null", "-"],
                        check=True, capture_output=True, timeout=30)
-        from hooky.core.utils import get_stream_durations, has_audio
+        from pivocut.core.utils import get_stream_durations, has_audio
         durations = get_stream_durations(output)
         expected_duration = payload["end"] - payload["start"]
         assert durations["video"] == pytest.approx(expected_duration, abs=0.1)
@@ -151,7 +151,7 @@ def test_original_audio_volume_and_both_fades_are_encoded(render):
 
 @pytest.mark.parametrize("variant", ["silent", "rotated", "low-resolution", "long-source"])
 def test_effects_preserve_edge_source_streams(render, local_media, tmp_path, variant):
-    from hooky.core.utils import probe_media
+    from pivocut.core.utils import probe_media
 
     source = tmp_path / f"{variant}.mp4"
     command = ["ffmpeg", "-v", "error", "-y"]

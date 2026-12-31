@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 import pytest
 
-from hooky.web import jobs
+from pivocut.web import jobs
 
 
 def test_atomic_history_write_preserves_unicode_and_saved_file_on_nan(tmp_path):
@@ -35,8 +35,8 @@ def fixture_worker(tmp_path, monkeypatch):
     script.write_text('''import json, os, subprocess, sys, time
 from pathlib import Path
 import fastapi
-from hooky.config import SUB_STYLE
-from hooky.core.lowspec import WHISPER_COMPUTE
+from pivocut.config import SUB_STYLE
+from pivocut.core.lowspec import WHISPER_COMPUTE
 Path(__file__).with_name("app-started").write_text("started")
 request = json.load(sys.stdin)
 mode = request["payload"].get("mode", "sleep")
@@ -49,7 +49,7 @@ if child:
         time.sleep(0.01)
 result = {"parent_pid": os.getpid(), "child_pid": child.pid if child else None,
           "grandchild_pid": int(pid_file.read_text()) if pid_file.exists() else None, "setting": SUB_STYLE, "compute": WHISPER_COMPUTE}
-print("@@HOOKY_EVENT " + json.dumps({"status": "running", "progress": 35, "result": result}), flush=True)
+print("@@PIVOCUT_EVENT " + json.dumps({"status": "running", "progress": 35, "result": result}), flush=True)
 print("secret " + os.environ.get("GEMINI_API_KEY", ""), flush=True)
 if mode == "sleep":
     for index in range(1200):
@@ -58,12 +58,12 @@ if mode == "sleep":
 if mode == "complete-on-signal":
     while not Path(__file__).with_name("complete").exists(): time.sleep(0.01)
 if mode in {"failure", "orphan-failure"}: sys.exit(9)
-print("@@HOOKY_EVENT " + json.dumps({"status": "completed", "progress": 100, "result": result}), flush=True)
+print("@@PIVOCUT_EVENT " + json.dumps({"status": "completed", "progress": 100, "result": result}), flush=True)
 ''', encoding="utf-8")
     original = asyncio.create_subprocess_exec
 
     async def spawn(*args, **kwargs):
-        if "hooky.web.worker" in args or any(isinstance(arg, str) and "runpy.run_module('hooky.web.worker'" in arg for arg in args):
+        if "pivocut.web.worker" in args or any(isinstance(arg, str) and "runpy.run_module('pivocut.web.worker'" in arg for arg in args):
             if os.name == "nt":
                 gate = "import sys\nif sys.stdin.buffer.readline()!=b'\\n':raise SystemExit(1)\nimport site,json,runpy,os\nfor path in json.loads(sys.argv[1]):site.addsitedir(path)\nos.environ['PYTHONPATH']=os.pathsep.join(path for path in sys.path if path)\nrunpy.run_path(sys.argv[2],run_name='__main__')"
                 args = (sys._base_executable, "-S", "-u", "-c", gate, args[-1], str(script))
@@ -135,7 +135,7 @@ def test_cancel_during_spawn_and_two_worker_limit(tmp_path, fixture_worker, monk
         gate = asyncio.Event()
         entered = asyncio.Event()
         async def delayed(*args, **kwargs):
-            if "hooky.web.worker" in args or any(isinstance(arg, str) and "runpy.run_module('hooky.web.worker'" in arg for arg in args):
+            if "pivocut.web.worker" in args or any(isinstance(arg, str) and "runpy.run_module('pivocut.web.worker'" in arg for arg in args):
                 entered.set()
                 await gate.wait()
             return await original(*args, **kwargs)
@@ -164,9 +164,9 @@ def test_cancel_during_spawn_and_two_worker_limit(tmp_path, fixture_worker, monk
 
 
 def test_settings_snapshots_logs_and_terminal_cancel(tmp_path, fixture_worker, monkeypatch):
-    from hooky.web import server
+    from pivocut.web import server
     monkeypatch.setattr(server, "ENV_FILE", tmp_path / ".env")
-    client = TestClient(server.app, headers={"X-Hooky-Token": server.get_web_token()})
+    client = TestClient(server.app, headers={"X-Pivocut-Token": server.get_web_token()})
     baseline = server.os.environ.copy()
     async def check():
         manager = jobs.JobManager(tmp_path / "history")
@@ -252,15 +252,15 @@ def test_history_retention_interruption_and_log_offsets(tmp_path):
     assert all(len(line) <= 2000 for line in job["logs"])
     job["status"] = "running"
     manager.stopping.add(job["id"])
-    manager._event_or_log(job, b'@@HOOKY_EVENT {"status":"completed","progress":100}')
+    manager._event_or_log(job, b'@@PIVOCUT_EVENT {"status":"completed","progress":100}')
     assert job["status"] == "running"
     manager.stopping.clear()
-    manager._event_or_log(job, b'@@HOOKY_EVENT {"status":"completed","progress":100,"result":{"bad":NaN}}')
+    manager._event_or_log(job, b'@@PIVOCUT_EVENT {"status":"completed","progress":100,"result":{"bad":NaN}}')
     assert job["status"] == "running"
-    manager._event_or_log(job, b'@@HOOKY_EVENT {"status":"running","progress":35,"output_file":null,"result":null}')
+    manager._event_or_log(job, b'@@PIVOCUT_EVENT {"status":"running","progress":35,"output_file":null,"result":null}')
     assert job["progress"] == 35
     job.update(type="render_clip", output_root=str(tmp_path / "output"))
-    manager._event_or_log(job, b'@@HOOKY_EVENT {"status":"completed","progress":100,"output_file":"missing.mp4"}')
+    manager._event_or_log(job, b'@@PIVOCUT_EVENT {"status":"completed","progress":100,"output_file":"missing.mp4"}')
     assert job["status"] == "failed"
 
 
@@ -270,7 +270,7 @@ def test_interrupted_batch_keeps_completed_clip_checkpoints(tmp_path):
     job = {"id": "batch_saved", "type": "batch", "status": "running", "progress": 50,
            "created_at": 1, "logs": [], "output_root": str(tmp_path / "output")}
     manager = jobs.JobManager(directory)
-    manager._event_or_log(job, b'@@HOOKY_EVENT {"status":"running","progress":50,"result":{"clips":[{"index":0,"status":"completed"}]},"output_files":["Source/reel.mp4"]}')
+    manager._event_or_log(job, b'@@PIVOCUT_EVENT {"status":"running","progress":50,"result":{"clips":[{"index":0,"status":"completed"}]},"output_files":["Source/reel.mp4"]}')
     manager._save(job)
     restored = jobs.JobManager(directory).jobs["batch_saved"]
     assert restored["status"] == "interrupted"

@@ -2,7 +2,7 @@
 import pytest
 from pathlib import Path
 
-from hooky.dotenv import parse_value, parse_dotenv, dump_dotenv, validate_settings
+from pivocut.dotenv import parse_value, parse_dotenv, dump_dotenv, validate_settings
 
 
 def test_first_run_template_has_no_placeholder_credentials():
@@ -65,12 +65,12 @@ def test_validated_values_are_consumed_consistently_in_a_fresh_process(auto_valu
               "AUTO_CLIP_MODE": "", "WHISPER_COMPUTE": ""}
     validate_settings(values)
     script = '''import json, os
-from hooky.core.highlights import AUTO_MAX_CLIPS, AUTO_CANDIDATES_PER_CHUNK, AUTO_DENSITY
-from hooky.core.lowspec import X264_PRESET, WHISPER_COMPUTE
-from hooky.config import SUB_STYLE, SUBTITLE_SOURCE, AUTO_CLIP_MODE
-from hooky.parts.cli import build_parser
-from hooky.options import PartsOptions
-from hooky.core.subtitles import build_ass
+from pivocut.core.highlights import AUTO_MAX_CLIPS, AUTO_CANDIDATES_PER_CHUNK, AUTO_DENSITY
+from pivocut.core.lowspec import X264_PRESET, WHISPER_COMPUTE
+from pivocut.config import SUB_STYLE, SUBTITLE_SOURCE, AUTO_CLIP_MODE
+from pivocut.parts.cli import build_parser
+from pivocut.options import PartsOptions
+from pivocut.core.subtitles import build_ass
 args = build_parser().parse_args(["source.mp4"])
 parts = PartsOptions(mode=args.mode, target_seconds=args.part_seconds, background=args.background)
 words = [{"word":"Hello", "start":0, "end":1}]
@@ -82,7 +82,7 @@ print(json.dumps({"auto":[AUTO_MAX_CLIPS,AUTO_CANDIDATES_PER_CHUNK,AUTO_DENSITY]
                   "preset":X264_PRESET,"parts":[parts.mode,parts.target_seconds,parts.background],
                   "defaults":[SUB_STYLE,SUBTITLE_SOURCE,AUTO_CLIP_MODE,WHISPER_COMPUTE]}))
 '''
-    result = subprocess.run([sys.executable, "-c", script], env={**os.environ, **values, "HOOKY_SETTINGS_SNAPSHOT": "1"},
+    result = subprocess.run([sys.executable, "-c", script], env={**os.environ, **values, "PIVOCUT_SETTINGS_SNAPSHOT": "1"},
                             capture_output=True, text=True, check=True, timeout=20)
     actual = json.loads(result.stdout)
     assert actual == {"auto": expected, "preset": "veryslow", "parts": ["number-only", 90, "plain"],
@@ -90,7 +90,7 @@ print(json.dumps({"auto":[AUTO_MAX_CLIPS,AUTO_CANDIDATES_PER_CHUNK,AUTO_DENSITY]
 
 
 def test_initial_utf8_bom_is_shared_by_startup_setup_and_parser(tmp_path):
-    from hooky.setup.storage import read_env
+    from pivocut.setup.storage import read_env
     raw = "\ufeff# PowerShell UTF-8 file\r\nSUB_STYLE=gold\r\nCUSTOM_EXTENSION=value\r\n"
     path = tmp_path / ".env"
     path.write_bytes(raw.encode("utf-8"))

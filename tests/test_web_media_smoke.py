@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
+from pivocut.compat import env
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +14,7 @@ import pytest
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(os.environ.get("HOOKY_MEDIA_SMOKE") != "1", reason="Set HOOKY_MEDIA_SMOKE=1 for synthetic FFmpeg checks"),
+    pytest.mark.skipif(env("PIVOCUT_MEDIA_SMOKE") != "1", reason="Set PIVOCUT_MEDIA_SMOKE=1 for synthetic FFmpeg checks"),
 ]
 
 
@@ -22,7 +22,7 @@ pytestmark = [
 def local_media(tmp_path, monkeypatch):
     if not all(shutil.which(binary) for binary in ("ffmpeg", "ffprobe")):
         pytest.skip("Synthetic media smoke needs FFmpeg and FFprobe on PATH")
-    from hooky.core import subtitles
+    from pivocut.core import subtitles
 
     monkeypatch.setattr(subtitles, "FONT_OVERRIDE", "")
     monkeypatch.delenv("SUB_FONT_SIZE", raising=False)
@@ -78,8 +78,8 @@ def http_source(local_media):
 
 
 def test_studio_downloads_and_renders_a_real_http_source(http_source, tmp_path, monkeypatch):
-    from hooky.core.utils import get_stream_durations
-    from hooky.web import rendering
+    from pivocut.core.utils import get_stream_durations
+    from pivocut.web import rendering
 
     pytest.importorskip("yt_dlp")
     monkeypatch.setattr(rendering, "OUTPUT_DIR", tmp_path / "outputs")
@@ -97,8 +97,8 @@ def test_studio_downloads_and_renders_a_real_http_source(http_source, tmp_path, 
 
 
 def test_engine_downloads_and_reuses_a_real_http_source(http_source, tmp_path, monkeypatch):
-    from hooky.core import downloader
-    from hooky.core.utils import get_stream_durations
+    from pivocut.core import downloader
+    from pivocut.core.utils import get_stream_durations
 
     pytest.importorskip("yt_dlp")
     monkeypatch.setattr(downloader, "DOWNLOADS_DIR", tmp_path / "downloads")
@@ -135,9 +135,9 @@ def test_whisper_decoder_reads_real_uploaded_media(local_media):
 @pytest.mark.parametrize("short_stream", ["video", "audio"])
 @pytest.mark.parametrize("framing", ["center", "fit"])
 def test_mismatched_streams_never_publish(tmp_path, monkeypatch, short_stream, framing):
-    from hooky.core import cutter
-    from hooky.web import rendering
-    from hooky.web.sources import probe_video
+    from pivocut.core import cutter
+    from pivocut.web import rendering
+    from pivocut.web.sources import probe_video
 
     source = tmp_path / "mismatch.mp4"
     subprocess.run([
@@ -172,8 +172,8 @@ def test_mismatched_streams_never_publish(tmp_path, monkeypatch, short_stream, f
 
 
 def test_mkv_without_stream_durations_uses_actual_packets(tmp_path, local_media):
-    from hooky.core.utils import get_stream_durations
-    from hooky.web.sources import probe_video
+    from pivocut.core.utils import get_stream_durations
+    from pivocut.web.sources import probe_video
 
     source = tmp_path / "source.mkv"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(local_media), "-c", "copy", str(source)],
@@ -186,14 +186,14 @@ def test_mkv_without_stream_durations_uses_actual_packets(tmp_path, local_media)
 
 def test_uploaded_video_make_job_exports_through_real_worker_and_survives_restart(tmp_path, monkeypatch, local_media):
     from fastapi.testclient import TestClient
-    from hooky.core.checkpoints import digest, save_checkpoint
-    from hooky.core.utils import get_stream_durations
-    from hooky.web import server
+    from pivocut.core.checkpoints import digest, save_checkpoint
+    from pivocut.core.utils import get_stream_durations
+    from pivocut.web import server
 
     for name, value in {
-        "HOOKY_PROJECT_ROOT": str(tmp_path), "HOOKY_SETTINGS_SNAPSHOT": "1",
+        "PIVOCUT_PROJECT_ROOT": str(tmp_path), "PIVOCUT_SETTINGS_SNAPSHOT": "1",
         "STATE_DIR": str(tmp_path / "state"), "OUTPUT_DIR": str(tmp_path / "output"),
-        "HOOKY_LOCAL_SOURCE_DIR": str(tmp_path / "state" / "web_sources"),
+        "PIVOCUT_LOCAL_SOURCE_DIR": str(tmp_path / "state" / "web_sources"),
         "GEMINI_API_KEY": "", "IG_PASSWORD": "", "YTDLP_COOKIES_FROM_BROWSER": "", "YTDLP_COOKIES_FILE": "",
         "SUBTITLE_SOURCE": "auto", "SOURCE_SUB_LANGS": "en,en-US,en-GB", "SUB_LANG": "",
         "WHISPER_MODEL": "tiny", "WHISPER_COMPUTE": "int8", "FFMPEG_THREADS": "2", "X264_PRESET": "ultrafast",
@@ -202,10 +202,10 @@ def test_uploaded_video_make_job_exports_through_real_worker_and_survives_restar
     monkeypatch.setattr(server, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(server, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(server, "DOTENV_KEYS", set())
-    monkeypatch.setattr(server, "_STABLE_SETTINGS", {"STATE_DIR": str(tmp_path / "state"), "HOOKY_WEB_TOKEN": "", "IG_SESSION_FILE": ""})
+    monkeypatch.setattr(server, "_STABLE_SETTINGS", {"STATE_DIR": str(tmp_path / "state"), "PIVOCUT_WEB_TOKEN": "", "IG_SESSION_FILE": ""})
     monkeypatch.setattr(server, "_MANAGER", None)
     monkeypatch.setattr(server, "_JOBS", {})
-    with TestClient(server.app, headers={"X-Hooky-Token": server.get_web_token()}) as api:
+    with TestClient(server.app, headers={"X-Pivocut-Token": server.get_web_token()}) as api:
         uploaded = api.post("/api/sources", content=local_media.read_bytes(), headers={"X-Filename": "meeting.mp4"})
         assert uploaded.status_code == 200
         metadata = uploaded.json()
@@ -242,7 +242,7 @@ def test_uploaded_video_make_job_exports_through_real_worker_and_survives_restar
         api.portal.call(settle)
         assert not manager.processes
     monkeypatch.setattr(server, "_MANAGER", None)
-    with TestClient(server.app, headers={"X-Hooky-Token": server.get_web_token()}) as api:
+    with TestClient(server.app, headers={"X-Pivocut-Token": server.get_web_token()}) as api:
         restored = api.get(f"/api/jobs/{job_id}").json()
         assert restored["status"] == "completed" and restored["output_files"] == job["output_files"]
         assert api.get("/api/outputs").json()["count"] == 1
@@ -282,7 +282,7 @@ def test_uploaded_video_make_job_exports_through_real_worker_and_survives_restar
 
 @pytest.mark.parametrize("framing", ["center", "fit"])
 def test_real_selective_render_fractional_timing_and_captions(tmp_path, monkeypatch, local_media, framing):
-    from hooky.web import rendering
+    from pivocut.web import rendering
 
     outputs = tmp_path / "output"
     monkeypatch.setattr(rendering, "OUTPUT_DIR", outputs)
@@ -318,7 +318,7 @@ def test_real_selective_render_fractional_timing_and_captions(tmp_path, monkeypa
 
 
 def test_invalid_download_never_publishes_final_output(tmp_path, monkeypatch, local_media):
-    from hooky.web import rendering
+    from pivocut.web import rendering
 
     outputs = tmp_path / "output"
     monkeypatch.setattr(rendering, "OUTPUT_DIR", outputs)
@@ -331,7 +331,7 @@ def test_invalid_download_never_publishes_final_output(tmp_path, monkeypatch, lo
 
 
 def test_real_render_burns_caption_edits(tmp_path, monkeypatch, local_media):
-    from hooky.web import rendering
+    from pivocut.web import rendering
     monkeypatch.setattr(rendering, "OUTPUT_DIR", tmp_path / "output")
     intercept_download(monkeypatch, rendering, local_media)
     cues = [{"start": 0.5, "end": 2.5, "text": "Original wording"}]
@@ -348,7 +348,7 @@ def test_real_render_burns_caption_edits(tmp_path, monkeypatch, local_media):
 
 
 def test_cancelled_render_never_publishes_staged_output(tmp_path, monkeypatch, local_media):
-    from hooky.web import rendering
+    from pivocut.web import rendering
 
     outputs = tmp_path / "output"
     monkeypatch.setattr(rendering, "OUTPUT_DIR", outputs)
@@ -382,8 +382,8 @@ def test_cancelled_render_never_publishes_staged_output(tmp_path, monkeypatch, l
 
 
 def test_retimed_captions_are_burned_only_in_the_edited_interval(tmp_path, monkeypatch, local_media):
-    from hooky.web import rendering
-    from hooky.web.sources import probe_video
+    from pivocut.web import rendering
+    from pivocut.web.sources import probe_video
 
     outputs = tmp_path / "output"
     monkeypatch.setattr(rendering, "OUTPUT_DIR", outputs)
@@ -412,7 +412,7 @@ def test_retimed_captions_are_burned_only_in_the_edited_interval(tmp_path, monke
 def test_cover_styles_export_real_portrait_pngs(local_media):
     from io import BytesIO
     from PIL import Image
-    from hooky.web.covers import render_cover
+    from pivocut.web.covers import render_cover
 
     for style, color in [("bold", (255, 180, 139)), ("script", (255, 186, 223)), ("print", (255, 235, 206))]:
         png = render_cover(local_media, 1, "A different angle", style, 25)

@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pivocut Studio | Clips and covers</title>
+
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/static/brand.css" />
+    <script src="/static/appearance.js"></script>
+    <link rel="stylesheet" href="/static/studio-tailwind.css" />
+    <link rel="stylesheet" href="/static/studio.css" />
+    <script defer src="/static/lucide.min.js"></script>
+    <script defer src="/static/caption-tools.js"></script>
+    <script defer src="/static/editor.js"></script>
+    <script defer src="/static/creative-editor.js"></script>
+    <script defer src="/static/studio.js"></script>
+    <script defer src="/static/covers.js"></script>
+    <script defer src="/static/projects.js"></script>
+
+    <script>
+      window.__PIVOCUT_TOKEN__ = "PIVOCUT_AUTH_TOKEN_PLACEHOLDER";
+      window.__HOOKY_TOKEN__ = window.__PIVOCUT_TOKEN__;
+    </script>
+  </head>
+  <body class="studio-app">
+    <a class="studio-skip" href="#studio-content">Skip to workspace</a>
+
+    <header class="studio-header">
+      <a class="studio-brand" href="/" aria-label="Pivocut Studio home"
+        ><span class="studio-logo" aria-hidden="true"></span>
+        <span class="studio-brand-label">Studio</span></a
+      >
+      <div class="studio-breadcrumb">
+        <span>Workspace</span><span>/</span
+        ><strong id="workspace-label">Clip studio</strong>
+      </div>
+      <div id="gpu-badge" class="studio-engine">
+        <span class="pulse-dot"></span
+        ><span id="gpu-text">Checking engine…</span
+        ><span class="local-badge">LOCAL</span>
+      </div>
+      <label class="appearance-control">Appearance
+        <select data-appearance aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      </label>
+    </header>
+    <aside class="studio-sidebar" aria-label="Workspace navigation">
+      <nav aria-label="Studio views">
+        <button
+          onclick="switchTab('studio')"
+          id="tab-studio"
+          class="tab-btn"
+          aria-current="page"
+        >
+          <i data-lucide="film"></i><span>Clip studio</span>
+        </button>
+        <button onclick="switchTab('radar')" id="tab-radar" class="tab-btn">
+          <i data-lucide="radio"></i><span>Channel radar</span>
+        </button>
+        <button onclick="switchTab('gallery')" id="tab-gallery" class="tab-btn">
+          <i data-lucide="folder"></i><span>Your clips</span
+          ><span id="gallery-count" class="sidebar-count">0</span>
+        </button>
+        <button
+          onclick="switchTab('settings')"
+          id="tab-settings"
+          class="tab-btn"
+        >
+          <i data-lucide="sliders-horizontal"></i><span>Settings</span>
+        </button>
+        <button onclick="switchTab('doctor')" id="tab-doctor" class="tab-btn">
+          <i data-lucide="activity"></i><span>System health</span>
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <a
+          href="https://pivocut.vercel.app/docs"
+          target="_blank"
+          rel="noreferrer"
+          ><i data-lucide="book-open"></i>Documentation</a
+        ><a
+          href="https://github.com/pranav256/Pivocut"
+          target="_blank"
+          rel="noreferrer"
+          ><i data-lucide="code-2"></i>Source code</a>
+      </div>
+    </aside>
+
+    <main id="studio-content" class="studio-main">
+      <div
+        id="studio-alert"
+        role="status"
+        aria-live="polite"
+        class="studio-alert hidden"
+      ></div>
+      <section id="view-studio" class="space-y-6" aria-label="Clip studio">
+        <div class="workspace-heading">
+          <div>
+            <span class="workspace-format">Clip studio / 9:16</span>
+            <h1>One take. <em>Your cuts.</em></h1>
+          </div>
+          <p>Turn a long video into captioned clips. Pick a moment, adjust the framing and design its cover.</p>
+        </div>
+        <div id="first-run" class="first-run">
+          <span>First clip</span
+          ><button id="setup-health" onclick="switchTab('doctor')">
+            Check system health
+          </button>
+          <button id="setup-key" onclick="switchTab('settings')">
+            Configure API key
+          </button>
+          <button
+            id="setup-analysis"
+            onclick="
+              switchTab('studio');
+              document.getElementById('source-url').focus();
+            "
+          >
+            Analyze your first source
+          </button>
+          <span id="setup-export">Export a selected moment</span
+          ><button
+            onclick="dismissOnboarding()"
+            aria-label="Dismiss first clip checklist"
+          >
+            Dismiss
+          </button>
+        </div>
+
+        <div class="source-and-projects">
+        <div class="brutal-card p-5 space-y-4 studio-command">
+          <h2>Import video</h2>
+          <div
+            class="flex flex-col lg:flex-row items-stretch lg:items-center gap-3"
+          >
+            <div class="flex-1 relative">
+              <i
+                data-lucide="link"
+                class="w-4 h-4 text-slate-400 absolute left-3.5 top-3"
+              ></i>
+              <input
+                id="source-url"
+                aria-label="Source video URL"
+                type="text"
+                placeholder="Paste a YouTube or video URL to get started…"
+                value=""
+                class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-white/20 font-mono transition-colors"
+              />
+            </div>
+            <label class="local-source-button" for="local-video-file">Choose local video<input id="local-video-file" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.m4v,.webm" /></label>
+            <button id="forget-local-source" type="button" onclick="forgetLocalVideo()" hidden>Forget local video</button>
+          </div>
+          <div class="topic-field">
+            <label for="clip-topic">Clip topic <span>(optional)</span></label>
+            <input id="clip-topic" type="text" maxlength="500" placeholder="For example: startup mistakes or practical advice" aria-describedby="topic-help" />
+            <p id="topic-help">Detect hooks searches spoken content with Gemini. Leave blank for general hooks.</p>
+          </div>
+          <p id="source-state" role="status" class="source-state"></p>
+            <div
+              class="studio-actions flex items-center gap-2 flex-wrap"
+            >
+              <button
+                id="analyze-btn"
+                onclick="triggerAnalyze()"
+                class="brutal-btn-acid px-4 py-2 text-xs flex items-center justify-center gap-1.5"
+              >
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                <span>Detect hooks</span>
+              </button>
+
+              <button
+                id="top-render-btn"
+                onclick="renderSelectedHook()"
+                class="brutal-btn-export px-4 py-2 text-xs flex items-center justify-center gap-1.5"
+              >
+                <i data-lucide="video" class="w-3.5 h-3.5"></i>
+                <span>Export clip</span>
+              </button>
+              <button id="batch-render-btn" type="button" onclick="renderSelectedClips()" disabled>Export selected (0)</button>
+
+              <button
+                id="execute-make-btn"
+                onclick="triggerMakePipeline()"
+                class="px-3.5 py-2 bg-[var(--pivocut-raised)] hover:bg-[#2b2e38] border border-white/[0.08] text-white font-mono text-xs rounded-md flex items-center justify-center gap-1.5 transition-all"
+              >
+                <i
+                  data-lucide="play"
+                  class="w-3 h-3 text-[var(--pivocut-accent)]"
+                ></i>
+                <span>Run pipeline</span>
+              </button>
+            </div>
+          <div
+            class="studio-overrides pt-3 border-t border-white/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+          >
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-slate-400 text-[11px]"
+                >Framing & captions:</span
+              >
+              <div
+                id="smart-recommendation-pill"
+                class="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--pivocut-raised)] border border-white/[0.08] rounded-md text-slate-300 font-mono text-xs"
+              >
+                <i
+                  data-lucide="cpu"
+                  class="w-3.5 h-3.5 text-[var(--pivocut-accent)]"
+                ></i>
+                <span id="smart-recommendation-text">Auto-tuned: Ready</span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div
+                class="flex items-center gap-1 bg-[var(--pivocut-bg)] p-0.5 border border-white/[0.08] rounded-md font-mono text-[11px]"
+              >
+                <span class="px-2 text-slate-500">Frame:</span>
+                <button
+                  onclick="setFramingMode('auto')"
+                  id="frame-mode-auto"
+                  class="px-2.5 py-0.5 bg-[var(--pivocut-raised)] text-white font-medium rounded transition-all"
+                >
+                  Auto
+                </button>
+                <button
+                  onclick="setFramingMode('fit')"
+                  id="frame-mode-fit"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Canvas fit
+                </button>
+                <button
+                  onclick="setFramingMode('center')"
+                  id="frame-mode-center"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Center crop
+                </button>
+              </div>
+
+              <div
+                class="flex items-center gap-1 bg-[var(--pivocut-bg)] p-0.5 border border-white/[0.08] rounded-md font-mono text-[11px]"
+              >
+                <span class="px-2 text-slate-500">Captions:</span>
+                <button
+                  onclick="setSubtitleMode('auto')"
+                  id="sub-mode-auto"
+                  class="px-2.5 py-0.5 bg-[var(--pivocut-raised)] text-white font-medium rounded transition-all"
+                >
+                  Auto
+                </button>
+                <button
+                  onclick="setSubtitleMode('gold')"
+                  id="sub-mode-gold"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Titanium
+                </button>
+                <button
+                  onclick="setSubtitleMode('hormozi')"
+                  id="sub-mode-hormozi"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Hormozi
+                </button>
+                <button
+                  onclick="setSubtitleMode('clean')"
+                  id="sub-mode-clean"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Clean
+                </button>
+                <button
+                  onclick="setSubtitleMode('minimal')"
+                  id="sub-mode-minimal"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Minimal
+                </button>
+                <button
+                  onclick="setSubtitleMode('emerald')"
+                  id="sub-mode-emerald"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Emerald
+                </button>
+                <button
+                  onclick="setSubtitleMode('crimson')"
+                  id="sub-mode-crimson"
+                  class="px-2.5 py-0.5 text-slate-400 hover:text-white rounded transition-all"
+                >
+                  Crimson
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            id="pipeline-stepper"
+            aria-label="Task progress"
+            class="hidden p-4 bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-lg space-y-3"
+          >
+            <div class="flex items-center justify-between text-xs font-mono">
+              <div class="flex items-center gap-2 text-slate-200">
+                <i
+                  data-lucide="loader"
+                  class="w-4 h-4 animate-spin text-[var(--pivocut-accent)]"
+                ></i>
+                <span id="stepper-status-text" role="status" aria-live="polite"
+                  >Processing engine task...</span
+                >
+              </div>
+              <span
+                id="stepper-percent"
+                class="font-medium text-[var(--pivocut-accent)] tabular"
+                >15%</span
+              >
+            </div>
+
+            <div class="w-full h-1.5 bg-white/5 rounded-full overflow-hidden">
+              <div
+                id="stepper-progress-fill"
+                class="h-full bg-[var(--pivocut-accent)] transition-all duration-300"
+                style="width: 15%"
+              ></div>
+            </div>
+
+            <div
+              class="flex items-center justify-between text-[11px] font-mono pt-1 text-slate-400"
+            >
+              <button
+                onclick="toggleTerminalLogs()"
+                class="hover:text-white flex items-center gap-1.5"
+              >
+                <i
+                  data-lucide="terminal"
+                  class="w-3.5 h-3.5 text-slate-400"
+                ></i>
+                <span id="terminal-toggle-label">Hide console logs</span>
+              </button>
+              <span
+                >Task id:
+                <code id="active-task-id" class="text-slate-300"
+                  >idle</code
+                ></span
+              >
+            </div>
+
+            <div class="job-actions">
+              <button id="job-cancel-btn" hidden onclick="cancelJob()">
+                Cancel job</button
+              ><button id="job-retry-btn" hidden onclick="pollJobs()">
+                Retry status
+              </button>
+            </div>
+            <div
+              id="live-engine-console"
+              role="log"
+              aria-label="Engine console"
+              class="p-3 bg-[var(--pivocut-deep)] border border-white/[0.06] rounded-md font-mono text-[11px] text-slate-300 h-32 overflow-y-auto space-y-1"
+            >
+              <p class="text-slate-500">
+                [system] Pivocut engine pipeline monitoring active
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="project-panel brutal-card" role="region" aria-labelledby="projects-heading">
+          <h2 id="projects-heading">Projects</h2>
+          <p id="projects-help">Reopen moments and edits saved on this computer.</p>
+          <div class="project-row">
+            <div class="project-field">
+              <label for="project-name">Project name</label>
+              <input id="project-name" maxlength="100" placeholder="For example: Founder interview" aria-describedby="project-status" oninput="this.removeAttribute('aria-invalid'); projectMessage = ''; persistStudio()" />
+            </div>
+            <button id="project-save" onclick="saveProject()">Save project</button>
+            <button id="project-copy" onclick="saveProject(true)">Save as new</button>
+          </div>
+          <div class="project-row">
+            <div class="project-field">
+              <label for="project-list">Saved projects</label>
+              <select id="project-list" onchange="updateProjectControls()" aria-describedby="project-status"><option value="">No saved projects yet</option></select>
+            </div>
+            <button id="project-open" onclick="openProject()">Open project</button>
+            <button id="project-delete" onclick="deleteProject()">Delete project</button>
+            <button id="project-refresh" onclick="loadProjects()">Refresh list</button>
+          </div>
+          <p id="project-status" role="status" aria-live="polite">Loading projects…</p>
+        </div>
+        </div>
+        <details class="jobs-history">
+          <summary>Job history</summary>
+          <div class="panel-feedback">
+            <p id="jobs-status" role="status"></p>
+            <button id="jobs-retry-btn" hidden onclick="loadJobs()">
+              Retry history
+            </button>
+          </div>
+          <ul id="jobs-list"></ul>
+        </details>
+        <div
+          class="studio-workbench grid items-start"
+        >
+          <div class="club-moment-wall space-y-4">
+            <div class="flex items-center justify-between">
+              <h3
+                class="font-medium text-sm text-white flex items-center gap-2"
+              >
+                <i
+                  data-lucide="sparkles"
+                  class="w-4 h-4 text-[var(--pivocut-accent)]"
+                ></i>
+                <span>Your moments</span>
+              </h3>
+              <span
+                id="hook-count"
+                class="text-xs font-mono text-slate-300 bg-white/5 px-2.5 py-0.5 border border-white/10 rounded"
+              >
+                0 hooks detected
+              </span>
+            </div>
+
+            <p id="topic-results-summary" class="topic-summary" role="status" hidden></p>
+            <div id="hooks-container" class="space-y-3">
+            </div>
+          </div>
+
+          <div class="club-video-wall space-y-4">
+            <div class="brutal-card p-5 space-y-4 studio-editor-panel">
+              <div
+                class="flex items-center justify-between border-b border-white/[0.08] pb-3"
+              >
+                <div class="flex items-center gap-2">
+                  <h3 class="font-medium text-sm text-white">
+                    Edit your clip
+                  </h3>
+                  <span
+                    id="preview-mode-tag"
+                    class="text-[10px] font-mono px-2 py-0.5 bg-white/5 text-slate-300 border border-white/10 rounded"
+                  >
+                    9:16 simulator
+                  </span>
+                </div>
+
+                <div
+                  class="flex items-center gap-1 bg-[var(--pivocut-bg)] p-1 border border-white/[0.08] rounded-md text-xs font-mono"
+                >
+                  <button
+                    id="preview-tab-player"
+                    aria-pressed="true"
+                    onclick="switchPreviewMode('player')"
+                    class="px-3 py-1 text-slate-400 hover:text-white rounded transition-all"
+                  >
+                    Source video
+                  </button>
+                  <button
+                    id="preview-tab-canvas"
+                    aria-pressed="false"
+                    onclick="switchPreviewMode('canvas')"
+                    class="px-3 py-1 bg-[var(--pivocut-raised)] text-white font-medium rounded border border-white/10 transition-all"
+                  >
+                    9:16 canvas
+                  </button>
+                </div>
+              </div>
+
+              <div class="editor-heading">
+                <label for="clip-title">Clip title<input id="clip-title" type="text" aria-label="Clip title (up to 100 characters)" oninput="editClipTitle(this)" disabled /></label>
+                <div class="editor-history" role="group" aria-label="Clip history">
+                  <button id="editor-undo" type="button" onclick="undoEditor()" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
+                  <button id="editor-redo" type="button" onclick="undoEditor(true)" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
+                </div>
+              </div>
+              <div class="editor-body">
+              <div class="editor-screen">
+              <div
+                id="preview-player-container"
+                class="aspect-[16/9] w-full bg-black border border-white/[0.08] rounded-lg relative overflow-hidden flex items-center justify-center"
+              >
+                <video id="local-source-preview" class="absolute inset-0 w-full h-full object-contain hidden" controls playsinline preload="metadata" aria-label="Local source video preview"></video>
+                <div id="player-placeholder" class="text-center p-8 space-y-2">
+                  <i
+                    data-lucide="play-circle"
+                    class="w-10 h-10 text-slate-600 mx-auto"
+                  ></i>
+                  <p class="text-xs text-slate-400 font-mono">
+                    No video loaded. Enter a YouTube URL and click "Detect
+                    hooks".
+                  </p>
+                </div>
+                <iframe
+                  id="youtube-embed-frame"
+                  title="Source video preview"
+                  class="w-full h-full border-0 hidden"
+                  allow="
+                    accelerometer;
+                    autoplay;
+                    clipboard-write;
+                    encrypted-media;
+                    gyroscope;
+                    picture-in-picture;
+                  "
+                  allowfullscreen
+                ></iframe>
+              </div>
+
+              <div
+                id="preview-canvas-container"
+                class="hidden aspect-[16/9] w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-lg relative overflow-hidden flex items-center justify-center"
+              >
+                <video id="local-source-canvas" class="absolute inset-0 w-full h-full object-contain hidden" playsinline muted preload="metadata" aria-label="Local video crop preview"></video>
+                <iframe
+                  id="canvas-video-frame"
+                  title="Source video in style preview"
+                  class="absolute inset-0 w-full h-full border-0 hidden"
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowfullscreen
+                ></iframe>
+
+                <div id="crop-box" hidden></div>
+                <div id="canvas-text-overlay" class="canvas-text-overlay" data-position="top"></div>
+                <div class="canvas-captions">
+                  <div class="canvas-caption-text">
+                    <span
+                      id="canvas-subtitle-preview"
+                      class="text-xs font-medium tracking-tight text-white leading-snug"
+                    >
+                      <span class="text-slate-500"
+                        >Subtitle preview will appear here</span
+                      >
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="preview-controls">
+                <p>1080 × 1920 canvas · source-timed captions</p>
+                <button
+                  id="preview-play-btn"
+                  type="button"
+                  aria-pressed="false"
+                  onclick="togglePreviewPlayback()"
+                >
+                  Play preview
+                </button>
+              </div>
+              <div class="crop-position-controls">
+                <label for="crop-x">Horizontal crop<input id="crop-x" type="range" min="0" max="100" value="50" aria-label="Horizontal crop position" /></label>
+                <label for="crop-y">Vertical crop<input id="crop-y" type="range" min="0" max="100" value="50" aria-label="Vertical crop position" /></label>
+                <button id="crop-reset" type="button" onclick="resetCrop()">Reset crop</button>
+              </div>
+              <div id="draft-preview" class="draft-preview" hidden>
+                <video controls playsinline preload="metadata" aria-label="Rendered low-resolution clip preview"></video>
+                <button type="button" onclick="this.parentElement.querySelector('video').pause(); this.parentElement.hidden=true">Close preview</button>
+              </div>
+              <button id="draft-render-btn" type="button" onclick="renderDraftPreview()" disabled>Render 10-second draft</button>
+              <p id="editor-preview-note" class="editor-help"></p>
+              </div>
+              <div class="editor-inspector">
+              <div
+                id="caption-editor"
+                class="p-3.5 bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-lg space-y-2"
+              >
+                <div class="caption-editor-heading">
+                  <span class="font-medium text-slate-300 font-mono text-[11px]"
+                    >Edit captions</span
+                  >
+                  <span
+                    id="transcript-time-badge"
+                    class="font-mono text-slate-400 text-[11px] tabular"
+                    >--:-- - --:--</span
+                  >
+                </div>
+                <div class="caption-search-row">
+                  <label for="caption-search">Find a caption</label>
+                  <input id="caption-search" type="search" placeholder="Search this clip" oninput="renderCaptionEditor()" />
+                  <button id="caption-reset" type="button" onclick="resetCaptions()" disabled>Reset captions</button>
+                  <button id="caption-download" type="button" onclick="downloadCaptions()" disabled>Save SRT</button>
+                </div>
+                <div class="caption-tools">
+                  <button id="caption-earlier" type="button" onclick="applyCaptionTool('earlier')" disabled aria-label="Shift all captions 0.1 seconds earlier">0.1s earlier</button>
+                  <button id="caption-later" type="button" onclick="applyCaptionTool('later')" disabled aria-label="Shift all captions 0.1 seconds later">0.1s later</button>
+                  <button id="caption-undo" type="button" onclick="undoCaptionChange()" disabled>Undo caption change</button>
+                </div>
+                <p id="caption-editor-help">Saved in this browser. Changes apply to previews and exports.</p>
+                <p id="caption-timing-help">Times use source seconds. Place the cursor inside a caption to split it. Split timing is estimated. Captions outside the clip are excluded from exports.</p>
+                <p id="caption-edit-status" role="status" aria-live="polite"></p>
+                <div
+                  id="dialogue-lines-box"
+                  class="caption-phrases"
+                >
+                </div>
+              </div>
+
+              <div class="timing-controls">
+                <label for="timing-start"
+                  >Start (seconds)<input
+                    id="timing-start"
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    onchange="applyTiming()"
+                    aria-describedby="timing-error"
+                /></label>
+                <label for="timing-end"
+                  >End (seconds)<input
+                    id="timing-end"
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    onchange="applyTiming()"
+                    aria-describedby="timing-error"
+                /></label>
+                <button type="button" onclick="applyTiming()">
+                  Apply timing
+                </button>
+                <p id="timing-error" role="alert"></p>
+              </div>
+              <div
+                class="timing-nudges p-2.5 bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-lg flex items-center justify-between text-xs"
+              >
+                <span class="font-medium text-slate-400 font-mono text-[11px]"
+                  >Fine-tune the cut</span
+                >
+                <div class="flex items-center gap-1.5 font-mono text-[11px]">
+                  <button
+                    onclick="nudgeTime('start', -0.5)"
+                    class="px-2.5 py-0.5 bg-[var(--pivocut-panel)] hover:bg-[var(--pivocut-raised)] text-slate-300 border border-white/10 rounded transition-all"
+                  >
+                    -0.5s start
+                  </button>
+                  <button
+                    onclick="nudgeTime('start', +0.5)"
+                    class="px-2.5 py-0.5 bg-[var(--pivocut-panel)] hover:bg-[var(--pivocut-raised)] text-slate-300 border border-white/10 rounded transition-all"
+                  >
+                    +0.5s start
+                  </button>
+                  <span class="text-slate-600">|</span>
+                  <button
+                    onclick="nudgeTime('end', -0.5)"
+                    class="px-2.5 py-0.5 bg-[var(--pivocut-panel)] hover:bg-[var(--pivocut-raised)] text-slate-300 border border-white/10 rounded transition-all"
+                  >
+                    -0.5s end
+                  </button>
+                  <button
+                    onclick="nudgeTime('end', +0.5)"
+                    class="px-2.5 py-0.5 bg-[var(--pivocut-panel)] hover:bg-[var(--pivocut-raised)] text-slate-300 border border-white/10 rounded transition-all"
+                  >
+                    +0.5s end
+                  </button>
+                </div>
+              </div>
+              <details class="editor-section" id="subtitle-layout-panel">
+                <summary>Subtitle layout <span id="layout-mode">Using selected subtitle preset</span></summary>
+                <p class="editor-help">Size and outline use pixels at 1080px output width. Margins are fractions of the output frame.</p>
+                <div id="subtitle-layout-fields" class="editor-fields"></div>
+                <button id="layout-reset" type="button" onclick="resetSubtitleLayout()" disabled>Reset to subtitle preset</button>
+                <div class="editor-library">
+                  <label for="subtitle-layout-name">Layout name<input id="subtitle-layout-name" type="text" maxlength="40" placeholder="My subtitle layout" /></label>
+                  <button type="button" onclick="saveSubtitleLayout()">Save layout</button>
+                  <label for="saved-subtitle-layout">Saved layouts<select id="saved-subtitle-layout"><option value="">Choose saved layout</option></select></label>
+                  <button type="button" onclick="applySavedLayout()">Apply layout</button>
+                </div>
+              </details>
+              <details class="editor-section" id="effects-panel">
+                <summary>Video, audio and text effects</summary>
+                <div id="effect-fields" class="editor-fields"></div>
+                <p id="overlay-character-count" class="editor-help">0 / 120 characters</p>
+                <button id="reset-effects" type="button" onclick="resetEffects()" disabled>Reset effects</button>
+              </details>
+              <p id="editor-field-error" role="alert"></p>
+              </div>
+              </div>
+              <section class="editor-timeline" aria-labelledby="timeline-heading">
+                <div class="timeline-heading"><h4 id="timeline-heading">Source timeline</h4><output id="timeline-time" aria-live="off">0.000s</output></div>
+                <div id="timeline-track" class="timeline-track" role="group" aria-label="Select a clip to edit">
+                  <div id="timeline-selection" class="timeline-selection"></div>
+                  <div id="timeline-caption-blocks" class="timeline-caption-blocks"></div>
+                  <div id="timeline-playhead" class="timeline-playhead"></div>
+                </div>
+                <label for="timeline-seek">Playhead (source seconds)<input id="timeline-seek" type="range" min="0" max="1" step="0.001" value="0" oninput="seekEditor(Number(this.value))" disabled /></label>
+                <div class="timeline-scale" aria-hidden="true"><span id="timeline-origin">0.000s</span><span id="timeline-duration">0.000s</span></div>
+                <div class="timeline-trims">
+                  <label for="timeline-trim-start">Trim start<input id="timeline-trim-start" type="range" min="0" max="1" step="0.001" value="0" oninput="trimTimeline('start', this.value)" disabled /></label>
+                  <label for="timeline-trim-end">Trim end<input id="timeline-trim-end" type="range" min="0" max="1" step="0.001" value="1" oninput="trimTimeline('end', this.value)" disabled /></label>
+                </div>
+                <div class="timeline-seek-controls">
+                  <label for="seek-seconds">Seek to source second<input id="seek-seconds" type="number" min="0" max="1" step="0.001" value="0" onchange="seekEditorInput(this)" aria-describedby="timeline-help" disabled /></label>
+                  <button type="button" onclick="seekEditor(previewSourceTime - 0.1)" disabled>Back 0.1s</button>
+                  <button type="button" onclick="seekEditor(previewSourceTime + 0.1)" disabled>Forward 0.1s</button>
+                </div>
+                <p id="timeline-help" class="editor-help">Caption blocks seek to phrase starts. Use arrow keys on the sliders, or enter exact source seconds above. Undo: Ctrl/Cmd+Z. Redo: Ctrl/Cmd+Shift+Z.</p>
+              </section>
+              <p id="editor-status" class="editor-help" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-settings" class="hidden space-y-6">
+        <div class="brutal-card p-6 space-y-6">
+          <div
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div>
+              <h2
+                class="text-base font-semibold text-white flex items-center gap-2"
+              >
+                <i
+                  data-lucide="sliders"
+                  class="w-4 h-4 text-[var(--pivocut-accent)]"
+                ></i>
+                <span>Settings</span>
+              </h2>
+              <p class="text-xs text-slate-400 mt-1">
+                Manage API keys, model fallbacks, output clip density, and
+                FFmpeg threads.
+              </p>
+            </div>
+            <button
+              id="env-save-btn"
+              disabled
+              onclick="saveEnvForm()"
+              class="brutal-btn-acid px-4 py-2 text-xs flex items-center gap-2"
+            >
+              <i data-lucide="save" class="w-3.5 h-3.5"></i>
+              <span>Save configuration</span>
+            </button>
+          </div>
+
+          <div class="panel-feedback">
+            <button id="env-retry-btn" hidden onclick="loadEnvConfig()">
+              Retry settings</button
+            ><button id="env-discard-btn" hidden onclick="loadEnvConfig(true)">
+              Discard edits and reload
+            </button>
+          </div>
+          <div
+            class="flex items-center gap-2 border-b border-white/[0.08] pb-3 text-xs font-mono"
+          >
+            <button
+              onclick="switchEnvTab('form')"
+              id="env-tab-form"
+              aria-pressed="true"
+              class="px-3 py-1.5 bg-[var(--pivocut-raised)] text-white font-medium rounded-md border border-white/10 transition-all"
+            >
+              Visual form
+            </button>
+            <button
+              onclick="switchEnvTab('raw')"
+              id="env-tab-raw"
+              aria-pressed="false"
+              class="px-3 py-1.5 text-slate-400 hover:text-white rounded-md transition-all"
+            >
+              Raw .env editor
+            </button>
+          </div>
+
+          <div
+            id="env-form-view"
+            class="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs font-mono"
+          >
+            <div class="space-y-1.5 md:col-span-2">
+              <label
+                for="env-gemini-key"
+                class="text-slate-300 font-medium block"
+                >Gemini API key</label
+              >
+              <div class="relative">
+                <input
+                  id="env-gemini-key"
+                  type="password"
+                  placeholder="Paste your Gemini API key"
+                  class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-white/20"
+                />
+                <button
+                  type="button"
+                  onclick="togglePasswordVisibility('env-gemini-key', this)"
+                  aria-label="Show or hide Gemini API key"
+                  class="absolute right-3 top-2 text-slate-400 hover:text-white"
+                >
+                  <i data-lucide="eye" class="w-4 h-4"></i>
+                </button>
+              </div>
+              <p class="text-[11px] text-slate-500">
+                Get a key from Google AI Studio. Google’s API quotas apply.
+              </p>
+            </div>
+
+            <div class="space-y-1.5">
+              <label
+                for="env-gemini-model"
+                class="text-slate-300 font-medium block"
+                >AI model</label
+              >
+              <select
+                id="env-gemini-model"
+                class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-white/20"
+              >
+                <option value="" disabled>Use engine default</option>
+                <option value="gemini-3.8-flash">
+                  gemini-3.8-flash (Primary active flash)
+                </option>
+                <option value="gemini-3.1-flash-lite">
+                  gemini-3.1-flash-lite (Ultra fast lite)
+                </option>
+                <option value="gemini-flash-latest">
+                  gemini-flash-latest (Auto tracking)
+                </option>
+              </select>
+            </div>
+
+            <div class="space-y-1.5">
+              <label
+                for="env-sub-style"
+                class="text-slate-300 font-medium block"
+                >Default captions</label
+              >
+              <select
+                id="env-sub-style"
+                class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-white/20"
+              >
+                <option value="" disabled>Use engine default</option>
+                <option value="gold">Warm titanium (gold)</option>
+                <option value="hormozi">Hormozi classic</option>
+                <option value="clean">Clean studio</option>
+                <option value="minimal">Minimal editorial</option>
+                <option value="emerald">Cyber emerald</option>
+                <option value="crimson">Crimson impact</option>
+              </select>
+            </div>
+
+            <div class="space-y-1.5 md:col-span-2">
+              <label
+                for="env-gemini-fallbacks"
+                class="text-slate-300 font-medium block"
+                >Fallback models</label
+              >
+              <input
+                id="env-gemini-fallbacks"
+                type="text"
+                placeholder="gemini-3.1-flash-lite,gemini-flash-latest"
+                class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-white/20"
+              />
+              <p class="text-[11px] text-slate-500">
+                Comma-separated models rotated automatically during rate limits
+              </p>
+            </div>
+
+            <div class="space-y-1.5">
+              <label
+                for="env-density-minutes"
+                class="text-slate-300 font-medium block"
+                >Clip density (minutes)</label
+              >
+              <input
+                id="env-density-minutes"
+                placeholder="Engine default"
+                type="number"
+                min="2"
+                max="60"
+                class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md px-3.5 py-2 text-xs text-white focus:outline-none focus:border-white/20 tabular"
+              />
+              <p class="text-[11px] text-slate-500">
+                Clips extracted per N minutes of source footage
+              </p>
+            </div>
+
+            <div class="space-y-1.5">
+              <label
+                for="env-ffmpeg-threads"
+                class="text-slate-300 font-medium block"
+                >Rendering threads</label
+              >
+              <input
+                id="env-ffmpeg-threads"
+                placeholder="Engine default"
+                type="number"
+                min="1"
+                max="32"
+                class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-md px-3.5 py-2 text-xs text-white focus:outline-none focus:border-white/20 tabular"
+              />
+              <p class="text-[11px] text-slate-500">
+                Worker threads allocated for FFmpeg encoding
+              </p>
+            </div>
+          </div>
+
+          <div id="env-raw-view" class="hidden space-y-3">
+            <textarea
+              id="env-raw-textarea"
+              aria-label="Raw environment configuration"
+              rows="16"
+              class="w-full bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-lg p-4 font-mono text-xs text-slate-200 focus:outline-none focus:border-white/20 leading-relaxed"
+            ></textarea>
+          </div>
+
+          <div
+            id="env-status-alert"
+            role="status"
+            aria-live="polite"
+            class="hidden p-3 bg-emerald-500/10 border border-emerald-500/20 text-[var(--pivocut-accent)] text-xs font-mono rounded-md"
+          >
+            Environment configuration saved successfully and reloaded into
+            engine.
+          </div>
+        </div>
+      </section>
+
+      <section id="view-radar" class="hidden space-y-6">
+        <div class="brutal-card p-6 space-y-6">
+          <div
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div>
+              <h2
+                class="text-base font-semibold text-white flex items-center gap-2"
+              >
+                <i
+                  data-lucide="radio"
+                  class="w-4 h-4 text-[var(--pivocut-accent)]"
+                ></i>
+                <span>Channel radar</span>
+              </h2>
+              <p class="text-xs text-slate-400 mt-1">
+                Choose YouTube channels for Pivocut to scan for new videos.
+              </p>
+            </div>
+            <button
+              id="channels-save-btn"
+              disabled
+              onclick="saveActiveChannels()"
+              class="brutal-btn-acid px-4 py-2 text-xs flex items-center gap-2"
+            >
+              <i data-lucide="save" class="w-3.5 h-3.5"></i>
+              <span id="channels-save-label">Save channels</span>
+            </button>
+          </div>
+
+          <div class="channels-feedback">
+            <p id="channels-status" role="status" aria-live="polite">
+              Loading channels…
+            </p>
+            <button
+              id="channels-retry-btn"
+              type="button"
+              hidden
+              onclick="loadChannels()"
+            >
+              Retry loading
+            </button>
+          </div>
+
+          <div
+            class="p-3.5 bg-[var(--pivocut-bg)] border border-white/[0.08] rounded-lg flex gap-2"
+          >
+            <input
+              id="new-channel-input"
+              disabled
+              aria-label="YouTube channel handle or URL"
+              type="text"
+              placeholder="@creator | limit=2 | min_views=10000 | scan=20"
+              class="flex-1 bg-[var(--pivocut-panel)] border border-white/[0.08] rounded-md px-3.5 py-2 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-white/20"
+            />
+            <button
+              id="channels-add-btn"
+              disabled
+              onclick="addNewChannel()"
+              class="px-4 py-2 bg-[var(--pivocut-raised)] hover:bg-[#2b2e38] text-white border border-white/10 rounded-md text-xs font-mono font-medium transition-all"
+            >
+              Add channel
+            </button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse font-mono">
+              <thead>
+                <tr
+                  class="border-b border-white/[0.08] text-slate-400 text-[11px]"
+                >
+                  <th class="p-3">Handle / URL</th>
+                  <th class="p-3">Video limit</th>
+                  <th class="p-3">Scan options</th>
+                  <th class="p-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody
+                id="channels-table-body"
+                class="divide-y divide-white/[0.06]"
+              >
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-gallery" class="hidden space-y-6">
+        <div class="brutal-card p-6 space-y-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2
+                class="text-base font-semibold text-white flex items-center gap-2"
+              >
+                <i
+                  data-lucide="folder"
+                  class="w-4 h-4 text-[var(--pivocut-accent)]"
+                ></i>
+                <span>Your <em>clips</em></span>
+              </h2>
+              <p class="text-xs text-slate-400 mt-1">
+                Watch a finished clip or edit its cover and download a PNG.
+              </p>
+            </div>
+            <div class="output-actions gallery-actions">
+              <a id="outputs-download-all" hidden download="pivocut-clips.zip"
+                >Download all clips</a
+              >
+              <button
+                id="outputs-refresh-btn"
+                onclick="loadOutputs()"
+                class="px-3 py-1.5 bg-[var(--pivocut-raised)] hover:bg-[#2b2e38] text-slate-300 hover:text-white border border-white/10 rounded-md text-xs font-mono flex items-center gap-1.5 transition-all"
+              >
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="panel-feedback">
+            <p id="outputs-status" role="status" aria-live="polite">
+              Loading clips…
+            </p>
+            <button id="outputs-retry-btn" hidden onclick="loadOutputs()">
+              Retry gallery
+            </button>
+          </div>
+          <dialog
+            id="active-video-player-box"
+            class="hidden output-review"
+            aria-labelledby="active-playing-title"
+            onclose="if (!this.open) closeActivePlayer()"
+          >
+            <div class="output-review-heading">
+              <span
+                id="active-playing-title"
+                class="font-medium text-white text-sm font-mono"
+                >Now playing</span
+              >
+              <button
+                id="gallery-close-btn"
+                onclick="closeActivePlayer()"
+                class="text-slate-400 hover:text-white text-xs font-mono"
+              >
+                All clips ↓
+              </button>
+            </div>
+            <div
+              class="output-review-stage"
+            >
+              <video
+                id="html5-video-player"
+                controls
+                playsinline
+                class="w-full h-full object-cover"
+              >
+                <source id="video-source-elem" src="" type="video/mp4" />
+              </video>
+              <div class="output-review-tools">
+                <button id="review-cover" aria-label="Edit this clip’s cover"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6"/></svg></button>
+                <a id="review-download" download aria-label="Download this clip"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10l5 5l5-5"/></g></svg></a>
+              </div>
+            </div>
+            <div class="output-review-navigation">
+              <button id="review-previous" onclick="moveOutputVideo(-1)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432zM3 20V4"/></svg><span>Previous</span></button>
+              <span id="review-position" role="status"></span>
+              <button id="review-next" onclick="moveOutputVideo(1)"><span>Next</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 4v16M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/></svg></button>
+            </div>
+            <div id="review-thumbnails" class="output-review-rail" aria-label="Choose a clip"></div>
+          </dialog>
+
+          <div id="outputs-container" class="space-y-6">
+            <div id="outputs-grid" class="space-y-6">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-doctor" class="hidden space-y-6">
+        <div class="brutal-card p-6 space-y-6">
+          <div>
+            <h2
+              class="text-base font-semibold text-white flex items-center gap-2"
+            >
+              <i
+                data-lucide="activity"
+                class="w-4 h-4 text-[var(--pivocut-accent)]"
+              ></i>
+              <span>System health</span>
+            </h2>
+            <p class="text-xs text-slate-400 mt-1">
+              Diagnostic status across FFmpeg, Whisper, hardware acceleration,
+              and Gemini API.
+            </p>
+          </div>
+
+          <div class="panel-feedback">
+            <p id="doctor-status" role="status" aria-live="polite">
+              Checking system health…
+            </p>
+            <button onclick="loadDoctorReport()">Retry checks</button
+            ><button onclick="switchTab('settings')">Configure API key</button>
+          </div>
+          <div
+            id="doctor-checks-container"
+            class="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono"
+          >
+          </div>
+        </div>
+      </section>
+    </main>
+    <dialog id="cover-studio" aria-labelledby="cover-heading">
+      <div class="cover-heading">
+        <div>
+          <h2 id="cover-heading">Cover Studio</h2>
+          <p id="cover-filename"></p>
+        </div>
+        <button id="cover-close" type="button" aria-label="Close Cover Studio">Close</button>
+      </div>
+      <div class="cover-desk">
+        <div class="cover-stage">
+          <div class="cover-art">
+            <img id="cover-preview" alt="Portrait cover preview" hidden />
+            <video id="cover-video" aria-label="Choose a frame from the clip" preload="metadata" playsinline muted controls hidden></video>
+          </div>
+          <button id="cover-watch" type="button">Watch clip</button>
+        </div>
+        <div class="cover-properties">
+          <label for="cover-title">Cover headline</label>
+          <input id="cover-title" type="text" maxlength="38" autocomplete="off" autofocus />
+          <fieldset>
+            <legend>Cover style</legend>
+            <div class="cover-looks">
+              <label for="cover-bold"><input id="cover-bold" type="radio" name="cover-style" value="bold" checked /><b aria-hidden="true">Aa</b>Bold</label>
+              <label for="cover-script"><input id="cover-script" type="radio" name="cover-style" value="script" /><b aria-hidden="true">Aa</b>Script</label>
+              <label for="cover-print"><input id="cover-print" type="radio" name="cover-style" value="print" /><b aria-hidden="true">Aa</b>Print</label>
+            </div>
+          </fieldset>
+          <label for="cover-time">Frame (seconds)</label>
+          <input id="cover-time" type="number" min="0" max="86400" step="0.1" value="0" required />
+          <label for="cover-crop">Framing</label>
+          <input type="range" id="cover-crop" min="0" max="100" value="50" />
+          <div class="cover-scale" aria-hidden="true"><span>Left</span><span>Right</span></div>
+          <div class="cover-actions">
+            <button id="cover-reset" type="button">Reset cover</button>
+            <a id="cover-download" download aria-disabled="true">Download PNG</a>
+          </div>
+          <p id="cover-status" role="status"></p>
+          <button id="cover-retry" type="button" hidden>Retry preview</button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

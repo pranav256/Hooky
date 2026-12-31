@@ -3,14 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from hooky.core.highlights import (
+from pivocut.core.highlights import (
     plan_auto_clips, snap_clip_boundaries,
 )
 
 
 @pytest.mark.parametrize("count", [3, 10])
 def test_content_auto_count_comes_from_moments_not_duration(monkeypatch, tmp_path, count):
-    from hooky.core import highlights, gemini
+    from pivocut.core import highlights, gemini
 
     candidates = [{"start": i * 25.0, "end": i * 25.0 + 20, "reason": "complete idea"}
                   for i in range(count)]
@@ -35,7 +35,7 @@ def test_content_auto_count_comes_from_moments_not_duration(monkeypatch, tmp_pat
 
 
 def test_content_auto_rejects_incomplete_duration_instead_of_expanding():
-    from hooky.core.highlights import _parse_clips
+    from pivocut.core.highlights import _parse_clips
     assert _parse_clips('[{"start": 5, "end": 10}]', 100, 15, 60, strict=True) == []
 
 
@@ -63,7 +63,7 @@ def test_snap_start_lands_after_pause() -> None:
         {"start": 16.0, "end": 18.0, "word": "thought"},
         {"start": 18.0, "end": 20.0, "word": "here."},
     ]
-    from hooky.core.highlights import _Speech
+    from pivocut.core.highlights import _Speech
     speech = _Speech(words)
     # Gemini wanted 13.0 (mid-pause): snapped start should begin the next word
     t = speech.start(13.0, 7.0, 19.0)
@@ -83,7 +83,7 @@ def test_snap_end_lands_on_sentence() -> None:
         # pause 16.0-18.0
         {"start": 18.0, "end": 20.0, "word": "trailing"},
     ]
-    from hooky.core.highlights import _Speech
+    from pivocut.core.highlights import _Speech
     # Gemini wanted 14.5 (mid-phrase): should extend to end of "idea." + beat
     t = _Speech(words).end(14.5, 11.5, 17.0)
     assert 15.8 <= t <= 17.0, f"end should land on 'idea.' + 0.25, got {t}"
@@ -94,7 +94,7 @@ def test_snap_end_lands_on_sentence() -> None:
                          [("start", 21.6, 20.0), ("end", 37.4, 40.0)])
 def test_snap_continuous_captions_use_nearest_sentence(
         unordered, boundary, target, expected) -> None:
-    from hooky.core.highlights import _Speech
+    from pivocut.core.highlights import _Speech
 
     words = [{"start": float(i), "end": i + 0.8,
               "word": f"w{i}" + ("." if i % 5 == 4 else "")}
@@ -111,7 +111,7 @@ def test_snap_continuous_captions_use_nearest_sentence(
                          [("start", 20.7, 21.0), ("end", 40.1, 40.0)])
 def test_snap_continuous_captions_without_punctuation_use_nearest_word(
         unordered, boundary, target, expected) -> None:
-    from hooky.core.highlights import _Speech
+    from pivocut.core.highlights import _Speech
 
     words = [{"start": float(i), "end": i + 0.8, "word": f"w{i}"}
              for i in range(60)]
@@ -152,7 +152,7 @@ def test_snap_keeps_original_when_nearby_pause_breaks_minimum() -> None:
 
 
 def test_snap_pause_start_stays_inside_search_window() -> None:
-    from hooky.core.highlights import _Speech
+    from pivocut.core.highlights import _Speech
 
     words = [{"start": 10.0, "end": 12.0, "word": "earlier."},
              {"start": 14.0, "end": 16.0, "word": "next."}]
@@ -177,7 +177,7 @@ def test_no_words_is_noop() -> None:
 
 
 def test_visual_analysis_frames_are_reused_for_retries(tmp_path, monkeypatch):
-    from hooky.core import highlights
+    from pivocut.core import highlights
 
     source = tmp_path / "video.mp4"
     source.write_bytes(b"source")

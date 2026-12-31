@@ -4,7 +4,7 @@ const { join } = require("node:path");
 const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
 
-const source = name => readFileSync(join(__dirname, "../hooky/web/static", name), "utf8");
+const source = name => readFileSync(join(__dirname, "../pivocut/web/static", name), "utf8");
 
 test("Studio downloads the current cover only, including clips from previous output folders", async () => {
   const ids = [...source("index.html").matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
@@ -74,4 +74,30 @@ test("Studio downloads the current cover only, including clips from previous out
   await retry;
   assert.equal(image.src, undefined);
   assert.equal(link.href, undefined);
+});
+
+
+test("Studio restores legacy authentication and sends tokens only to its own API", () => {
+  for (const [globals, saved, expected] of [
+    [{ __HOOKY_TOKEN__: "legacy-global-token" }, {}, "legacy-global-token"],
+    [{}, { hooky_token: "legacy-session-token" }, "legacy-session-token"],
+    [{ __PIVOCUT_TOKEN__: "current-global-token", __HOOKY_TOKEN__: "legacy-global-token" }, {}, "current-global-token"],
+  ]) {
+    const values = new Map(Object.entries(saved));
+    const calls = [];
+    const window = {
+      ...globals,
+      location: { href: "http://localhost:8000/", origin: "http://localhost:8000", search: "" },
+      fetch(input, init) { calls.push({ input, init }); },
+    };
+    const context = { window, URL, URLSearchParams, Headers,
+      sessionStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) } };
+    runInNewContext(source("studio.js").split("// State management")[0], context);
+    assert.equal(window.__PIVOCUT_TOKEN__, expected);
+    assert.equal(window.__HOOKY_TOKEN__, expected);
+    window.fetch("/api/jobs");
+    assert.equal(calls[0].init.headers["X-Pivocut-Token"], expected);
+    window.fetch("https://example.com/api/jobs");
+    assert.equal(calls[1].init.headers["X-Pivocut-Token"], undefined);
+  }
 });

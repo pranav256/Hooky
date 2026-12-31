@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from hooky import cli
+from pivocut import cli
 
 
 def test_no_arguments_run_the_default_links_flow(monkeypatch) -> None:
@@ -21,7 +21,7 @@ def test_no_arguments_run_the_default_links_flow(monkeypatch) -> None:
 
 
 def test_missing_google_parent_package_is_an_actionable_preflight_error(tmp_path, monkeypatch, capsys):
-    from hooky import desktop
+    from pivocut import desktop
 
     monkeypatch.setattr(cli, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(cli, "OUTPUT_DIR", tmp_path)
@@ -43,7 +43,7 @@ def test_disk_preflight_counts_only_sources_this_run_can_process(monkeypatch):
 
 
 def test_setup_command_dispatches_to_the_offline_handler(monkeypatch) -> None:
-    from hooky.setup import cli as setup_cli
+    from pivocut.setup import cli as setup_cli
 
     setup = Mock(return_value=17)
     monkeypatch.setattr(setup_cli, "main", setup)
@@ -67,8 +67,8 @@ def test_completion_command_dispatches_to_the_shell_handler(monkeypatch) -> None
     ({"source": {"attempts": 1}}, {"source": {"attempts": 2}}, 2),
 ], ids=["none", "unchanged", "new", "updated"])
 def test_links_run_reports_new_or_updated_failure_records(tmp_path, monkeypatch, capsys, before, after, exit_code):
-    from hooky import desktop
-    from hooky.core import downloader, run_state
+    from pivocut import desktop
+    from pivocut.core import downloader, run_state
 
     monkeypatch.setattr(cli, "LINKS_FILE", tmp_path / "links.txt")
     monkeypatch.setattr(cli, "OUTPUT_DIR", tmp_path / "output")

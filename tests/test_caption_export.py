@@ -3,8 +3,8 @@ import copy
 import pytest
 from fastapi.testclient import TestClient
 
-from hooky.core.source_text import apply_caption_edits, caption_srt
-from hooky.web.server import app, get_web_token
+from pivocut.core.source_text import apply_caption_edits, caption_srt
+from pivocut.web.server import app, get_web_token
 
 
 def test_srt_matches_android_clip_relative_fixture():
@@ -51,7 +51,7 @@ def test_srt_uses_retimed_caption_track_without_mutating_originals():
 
 
 def test_srt_api_uses_caption_track_and_rejects_stale_source_text():
-    client = TestClient(app, headers={"X-Hooky-Token": get_web_token()})
+    client = TestClient(app, headers={"X-Pivocut-Token": get_web_token()})
     cue = {"start": 0, "end": 2, "text": "Before"}
     payload = {"start": 0, "end": 2, "cues": [cue], "caption_track": {
         "source": [cue], "cues": [{"start": 0.5, "end": 1, "text": "After"}]}}
@@ -69,7 +69,7 @@ def test_srt_api_uses_caption_track_and_rejects_stale_source_text():
     {"source": [{"start": 0, "end": 2, "text": "Before"}], "cues": [
         {"start": -1, "end": 1, "text": "Invalid"}]}])
 def test_caption_track_validation_rejects_invalid_requests(track):
-    client = TestClient(app, headers={"X-Hooky-Token": get_web_token()})
+    client = TestClient(app, headers={"X-Pivocut-Token": get_web_token()})
     response = client.post("/api/captions/export", json={"start": 0, "end": 2,
         "cues": [{"start": 0, "end": 2, "text": "Before"}], "caption_track": track})
     assert response.status_code == 400
@@ -90,15 +90,15 @@ def test_srt_rejects_empty_or_invalid_captions(cues):
 
 
 def test_srt_api_returns_utf8_attachment_without_starting_a_job(monkeypatch):
-    from hooky.web import server
+    from pivocut.web import server
 
     monkeypatch.setattr(server, "_job_manager", lambda: pytest.fail("Subtitle export started a video job"))
-    client = TestClient(app, headers={"X-Hooky-Token": get_web_token()})
+    client = TestClient(app, headers={"X-Pivocut-Token": get_web_token()})
     response = client.post("/api/captions/export", json={"start": 1, "end": 2,
         "cues": [{"start": 0, "end": 3, "text": "Original"}],
         "caption_edits": [{"start": 0, "end": 3, "text": "Café 😊"}]})
     assert response.status_code == 200
-    assert response.headers["content-disposition"] == 'attachment; filename="hooky-captions.srt"'
+    assert response.headers["content-disposition"] == 'attachment; filename="pivocut-captions.srt"'
     assert response.headers["cache-control"] == "no-store"
     assert response.content == "1\r\n00:00:00,000 --> 00:00:01,000\r\nCafé 😊\r\n\r\n".encode("utf-8")
 
@@ -107,6 +107,6 @@ def test_srt_api_rejects_stale_edits_and_requires_auth():
     payload = {"start": 0, "end": 2, "cues": [{"start": 0, "end": 1, "text": "Caption"}],
         "caption_edits": [{"start": 1, "end": 2, "text": "Stale"}]}
     assert TestClient(app).post("/api/captions/export", json=payload).status_code == 401
-    client = TestClient(app, headers={"X-Hooky-Token": get_web_token()})
+    client = TestClient(app, headers={"X-Pivocut-Token": get_web_token()})
     assert client.post("/api/captions/export", json=payload).status_code == 400
     assert client.post("/api/captions/export", json={}).status_code == 400
