@@ -498,12 +498,14 @@ async def prepare_source(url: str, cache_dir: Path, job: dict, log=print) -> tup
             log(f"[whisper] Transcribing audio with faster-whisper (model: {os.environ.get('WHISPER_MODEL', 'tiny')})...")
             from hooky.core.subtitles import transcribe
             words = await asyncio.to_thread(transcribe, audio_path, language=language)
+            words = [word for word in words if word["end"] > word["start"]]
             first = 0
             for stop, word in enumerate(words, 1):
                 if stop == len(words) or stop - first == 8 or word["word"].rstrip().endswith((".", "!", "?")):
                     cues.append({
                         "start": words[first]["start"], "end": word["end"],
                         "text": " ".join(w["word"] for w in words[first:stop]),
+                        "words": [dict(w) for w in words[first:stop]],
                     })
                     first = stop
             log(f"[whisper] Generated {len(cues)} speech cues from faster-whisper.")
@@ -522,8 +524,19 @@ async def prepare_source(url: str, cache_dir: Path, job: dict, log=print) -> tup
 
 
 def _caption_cues(cues: list[dict], start: float, end: float) -> list[dict]:
-    return [{"start": cue["start"], "end": cue["end"], "text": cue["text"]}
-            for cue in cues if cue["end"] > start and cue["start"] < end][:200]
+    from hooky.core.source_text import validate_caption_words
+
+    selected = []
+    for cue in cues:
+        if cue["end"] <= start or cue["start"] >= end:
+            continue
+        item = {"start": cue["start"], "end": cue["end"], "text": cue["text"]}
+        if cue.get("words"):
+            item["words"] = validate_caption_words(cue["words"], cue["start"], cue["end"], cue["text"])
+        selected.append(item)
+        if len(selected) == 200:
+            break
+    return selected
 
 
 async def _topic_hooks(url: str, topic: str, cues: list[dict], title: str,

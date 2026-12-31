@@ -10,6 +10,8 @@ from pathlib import Path
 
 from hooky.config import OUTPUT_DIR
 from hooky.core.cutter import IncompleteRenderError, cut_clip
+from hooky.core.composition import (bound_effects, composition_duration, emphasis_zoom_keyframes,
+                                    remap_caption_cues, validate_effect_timing)
 from hooky.core.downloader import _format_string, _pick_height, yt_dlp_auth_args
 from hooky.core.editor import clip_identity, validate_effects, validate_subtitle_layout
 from hooky.core.source_text import apply_caption_edits
@@ -39,6 +41,13 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
     style, framing = payload["style"], payload["framing"]
     layout = validate_subtitle_layout(payload.get("subtitle_layout"))
     effects = validate_effects(payload.get("effects"))
+    duration = composition_duration(start, end, effects)
+    validate_effect_timing(effects, duration)
+    if payload.get("draft"):
+        effects = bound_effects(effects, min(10, duration))
+        if not (effects or {}).get("segments"):
+            end = min(end, start + 10)
+        duration = composition_duration(start, end, effects)
     title = payload.get("title") or "Hooky Reel"
     source_title = payload.get("video_title") or payload.get("source_title")
     if cues is None:
@@ -54,20 +63,37 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
             raise ValueError("Caption end exceeds the source duration. Adjust its timing.")
     clean_name = re.sub(r"[^\w-]", "_", title.lower())[:32].strip("_") or "clip"
     identity = clip_identity(payload, source=url)
-    downloaded_start = math.floor(start)
+    effects = dict(effects) if effects is not None else None
+    if effects:
+        for key in ("segments", "tracks"):
+            if key in effects:
+                effects[key] = [{key: value for key, value in item.items() if key != "source" or value != url}
+                                for item in effects[key]]
+    source_paths = {}
+    for item in [*(effects or {}).get("segments", []), *(effects or {}).get("tracks", [])]:
+        if item.get("source") and item["source"] not in source_paths:
+            source_paths[item["source"]] = local_source(item["source"])
+    ranges = [(item["start"], item["end"]) for item in (effects or {}).get("segments", []) if not item.get("source")]
+    if not (effects or {}).get("segments"):
+        ranges.append((start, end))
+    ranges.extend((item["source_start"], item["source_start"] + item["end"] - item["start"])
+                  for item in (effects or {}).get("tracks", []) if not item.get("source"))
+    downloaded_start = math.floor(min((a for a, _ in ranges), default=start))
+    downloaded_end = max((b for _, b in ranges), default=end)
+    if payload.get("source_duration") and downloaded_end > payload["source_duration"] + 0.05:
+        raise ValueError("A source range exceeds the source duration. Adjust its timing.")
     snippet = cache / f"snippet_{identity}.mp4"
     cache.mkdir(parents=True, exist_ok=True)
     is_local = url.startswith("local:")
     if is_local:
         snippet = local_source(url)
         downloaded_start = 0
-    relative = [{"start": max(0.0, cue["start"] - start), "end": min(end - start, cue["end"] - start), "text": cue["text"]}
-                for cue in cues if cue["end"] > start and cue["start"] < end]
+    relative = remap_caption_cues(cues, start, end, effects)
     ass_path = None
     if relative:
         ass_file = cache / f"subs_{identity}_{style}.ass"
         draft_size = {"width": 360, "height": 640} if payload.get("draft") else {}
-        phrase_ass = build_phrase_ass(relative, 0, end - start, style, layout, **draft_size)
+        phrase_ass = build_phrase_ass(relative, 0, duration, style, layout, **draft_size)
         if phrase_ass:
             ass_path = ass_file
             ass_path.write_text(phrase_ass, encoding="utf-8")
@@ -81,7 +107,24 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
     offset = start - downloaded_start
     options = {key: payload[key] for key in ("crop_x", "crop_y", "draft") if key in payload}
     if effects is not None:
-        options["effects"] = effects
+        options["effects"] = {**effects}
+        if not is_local:
+            for key in ("segments", "tracks"):
+                if key in effects:
+                    rebased = []
+                    for item in effects[key]:
+                        item = dict(item)
+                        if not item.get("source"):
+                            field = "start" if key == "segments" else "source_start"
+                            item[field] -= downloaded_start
+                            if key == "segments":
+                                item["end"] -= downloaded_start
+                        rebased.append(item)
+                    options["effects"][key] = rebased
+        if effects.get("auto_zoom"):
+            options["motion_keys"] = emphasis_zoom_keyframes(relative, layout, duration, effects)
+    if source_paths:
+        options["source_paths"] = source_paths
     if payload.get("draft") and framing == "fit":
         options["background_height"] = 320
     for attempt in range(2):
@@ -89,7 +132,7 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
             report_progress(25, "Downloading selected footage...")
             print(f"[downloader] Fetching {end - start:.2f}s section from {url}", flush=True)
             process = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "yt_dlp", *yt_dlp_auth_args(), "--download-sections", f"*{downloaded_start}-{end + 1}",
+                sys.executable, "-m", "yt_dlp", *yt_dlp_auth_args(), "--download-sections", f"*{downloaded_start}-{downloaded_end + 1}",
                 "--no-playlist", "--force-keyframes-at-cuts", "-f", _format_string(_pick_height(payload.get("source_duration"))),
                 "--merge-output-format", "mp4", "-o", str(snippet), "--", url,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -109,7 +152,7 @@ async def render_clip(payload: dict, job: dict, cache: Path, cues: list[dict] | 
                     available = (await asyncio.to_thread(probe_video, snippet))["duration"]
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                     raise IncompleteRenderError(f"Downloaded section is unreadable: {exc}") from exc
-                required = offset + end - start
+                required = downloaded_end - downloaded_start
                 if available < required - 0.1:
                     raise IncompleteRenderError(f"Downloaded section is too short (need {required:.3f}s, got {available:.3f}s)")
             await asyncio.to_thread(cut_clip, video_path=snippet, start=offset, end=offset + end - start, out_path=staged, ass_path=ass_path, framing=framing, **options)

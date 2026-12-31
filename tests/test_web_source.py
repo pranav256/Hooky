@@ -118,8 +118,9 @@ def test_whisper_fallback_reused_and_language_respected(tmp_path, monkeypatch, s
     from hooky.core import subtitles
     monkeypatch.setenv("SUBTITLE_SOURCE", "whisper")
     monkeypatch.setenv("SUB_LANG", "fr")
-    transcribe = Mock(return_value=[{"start": 1, "end": 2, "word": "Bonjour."},
-                                    {"start": 2, "end": 2, "word": "Untimed."}])
+    words = [{"start": 1, "end": 1.3, "word": "Bonjour"},
+             {"start": 1.6, "end": 2, "word": "Marie."}]
+    transcribe = Mock(return_value=[*words, {"start": 2, "end": 2, "word": "Untimed."}])
     monkeypatch.setattr(subtitles, "transcribe", transcribe)
 
     async def audio(*args, **kwargs):
@@ -129,8 +130,9 @@ def test_whisper_fallback_reused_and_language_respected(tmp_path, monkeypatch, s
 
     download = AsyncMock(side_effect=audio)
     monkeypatch.setattr(analyzer.asyncio, "create_subprocess_exec", download)
-    assert prepare(tmp_path)[1] == [{"start": 1, "end": 2, "text": "Bonjour."}]
-    assert prepare(tmp_path, "second")[1][0]["text"] == "Bonjour."
+    expected = [{"start": 1, "end": 2, "text": "Bonjour Marie.", "words": words}]
+    assert prepare(tmp_path)[1] == expected
+    assert prepare(tmp_path, "second")[1] == expected
     assert transcribe.call_args.kwargs["language"] == "fr"
     transcribe.assert_called_once()
     download.assert_awaited_once()

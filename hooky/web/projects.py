@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from hooky.core.editor import validate_effects, validate_hook_style, validate_subtitle_layout
+from hooky.core.composition import composition_duration, validate_effect_timing
 from hooky.core.source_text import apply_caption_edits, validate_caption_edits, validate_caption_track
 from hooky.core.subtitles import STYLES
 from hooky.core.utils import format_timestamp, validate_video_url
@@ -98,6 +99,9 @@ def validate_project(data: dict) -> dict:
             hook["subtitle_layout"] = validate_subtitle_layout(raw["subtitle_layout"])
         if raw.get("effects") is not None:
             hook["effects"] = validate_effects(raw["effects"])
+            duration = composition_duration(start, end, hook["effects"])
+            validate_effect_timing(hook["effects"], duration)
+            hook["duration"] = f"{duration:.1f}s"
         if type(raw.get("export_selected", False)) is not bool:
             raise ValueError("Batch selection must be true or false.")
         hook["export_selected"] = raw.get("export_selected", False)

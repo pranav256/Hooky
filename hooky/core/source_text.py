@@ -146,6 +146,25 @@ def caption_words(captions: list[dict]) -> list[dict]:
     return words
 
 
+def validate_caption_words(value: object, start: float, end: float, text: str) -> list[dict]:
+    if not isinstance(value, list) or len(value) > 200:
+        raise ValueError("Word timings must be a list of at most 200 words.")
+    words = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("Word timings need start, end and word text.")
+        a, b, word = item.get("start"), item.get("end"), item.get("word")
+        if (type(a) not in {int, float} or type(b) not in {int, float}
+                or not math.isfinite(a) or not math.isfinite(b) or not start <= a < b <= end
+                or not isinstance(word, str) or not word.strip() or len(word.split()) != 1
+                or (words and a < words[-1]["end"])):
+            raise ValueError("Word timings must be ordered and contained in their caption.")
+        words.append({"start": a, "end": b, "word": word.strip()})
+    if words and [word["word"] for word in words] != text.split():
+        raise ValueError("Word timing text no longer matches its caption.")
+    return words
+
+
 def validate_caption_edits(value: object) -> list[dict]:
     """Bound editor input before storing it in a worker request."""
     if not isinstance(value, list) or len(value) > 200:
@@ -163,7 +182,12 @@ def validate_caption_edits(value: object) -> list[dict]:
         if key in seen:
             raise ValueError("A caption phrase can only be edited once.")
         seen.add(key)
-        edits.append({"start": start, "end": end, "text": text.strip()})
+        cue = {"start": start, "end": end, "text": text.strip()}
+        if "words" in edit:
+            words = validate_caption_words(edit["words"], start, end, text)
+            if words:
+                cue["words"] = words
+        edits.append(cue)
     return edits
 
 
@@ -184,17 +208,30 @@ def apply_caption_edits(captions: list[dict], edits: list[dict], track: dict | N
         if edits or any((cue["start"], cue["end"], cue["text"]) not in original for cue in track["source"]):
             raise ValueError("A caption edit no longer matches this source. Analyze it again before exporting.")
         return sorted(track["cues"], key=lambda cue: (cue["start"], cue["end"]))
-    replacements = {(edit["start"], edit["end"]): edit["text"]
+    replacements = {(edit["start"], edit["end"]): edit
                     for edit in validate_caption_edits(edits)}
     if not replacements.keys() <= {(cue["start"], cue["end"]) for cue in captions}:
         raise ValueError("A caption edit no longer matches this source. Analyze it again before exporting.")
-    return [{**cue, "text": replacements.get((cue["start"], cue["end"]), cue["text"])}
-            for cue in captions]
+    result = []
+    for cue in captions:
+        replacement = replacements.get((cue["start"], cue["end"]))
+        if replacement is None:
+            result.append(dict(cue))
+        else:
+            updated = {**cue, **replacement}
+            if replacement["text"] != cue["text"] and "words" not in replacement:
+                updated.pop("words", None)
+            result.append(updated)
+    return result
 
 
 def caption_srt(captions: list[dict], start: float, end: float,
-                edits: list[dict] | None = None, track: dict | None = None) -> str:
+                edits: list[dict] | None = None, track: dict | None = None, *,
+                effects: dict | None = None) -> str:
     """Export validated captions on the selected clip's own timeline."""
+    from .composition import remap_caption_cues
+    from .editor import validate_effects
+
     if (type(start) not in {int, float} or type(end) not in {int, float}
             or not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end):
         raise ValueError("Choose a valid clip start and end before saving captions.")
@@ -209,12 +246,10 @@ def caption_srt(captions: list[dict], start: float, end: float,
         return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
 
     blocks = []
-    for cue in sorted(cues, key=lambda cue: (cue["start"], cue["end"])):
-        if cue["end"] <= start or cue["start"] >= end:
-            continue
+    for cue in remap_caption_cues(cues, start, end, validate_effects(effects)):
         try:
-            first = math.floor((max(start, cue["start"]) - start) * 1000 + 0.5)
-            last = math.floor((min(end, cue["end"]) - start) * 1000 + 0.5)
+            first = math.floor(cue["start"] * 1000 + 0.5)
+            last = math.floor(cue["end"] * 1000 + 0.5)
         except (OverflowError, ValueError):
             raise ValueError("Caption timestamps are too large to export.") from None
         if last <= first:

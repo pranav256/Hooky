@@ -47,3 +47,20 @@ test("restoration rejects stale source text and retains incomplete timing drafts
   assert.equal(tools.restoreCaptionTrack(track, [{ ...source[0], text: "Changed" }]), undefined);
   assert.equal(tools.restoreCaptionTrack({ source, cues: Array(201).fill(source[0]) }, source), undefined);
 });
+
+
+test("supplied words survive exact split, merge, shift and draft restoration", () => {
+  const cue = {start:1,end:4,text:"First second",words:[{start:1.1,end:2,word:"First"},{start:2.2,end:3.8,word:"second"}]};
+  const pair = plain(tools.splitCaptionCue(cue, 5));
+  assert.equal(pair[0].end, 2.2);
+  assert.deepEqual(pair[0].words, [cue.words[0]]);
+  assert.deepEqual(pair[1].words, [cue.words[1]]);
+  assert.deepEqual(plain(tools.mergeCaptionCues(...pair)).words, cue.words);
+  const shifted = plain(tools.shiftCaptionCues([cue], .1, 5))[0];
+  assert.deepEqual(shifted.words, [{start:1.2,end:2.1,word:"First"},{start:2.3,end:3.9,word:"second"}]);
+  assert.deepEqual(plain(tools.restoreCaptionTrack({source:[cue],cues:[cue]},[cue])).cues[0].words, cue.words);
+  const partial = plain(tools.splitCaptionCue(cue, 2));
+  assert.equal(partial[0].words, undefined);
+  assert.equal(partial[1].words, undefined);
+  assert.deepEqual(cue.words[0], {start:1.1,end:2,word:"First"});
+});

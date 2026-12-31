@@ -9,6 +9,11 @@ const SUBTITLE_FIELDS = {
   position: ["Caption position", "bottom", ["top", "middle", "bottom"]],
   margin_x: ["Horizontal safe margin", 0.08, 0.04, 0.25, "any"],
   margin_y: ["Vertical safe margin", 0.12, 0.04, 0.35, "any"],
+  animation: ["Caption animation", "none", ["none", "pop", "bounce", "slide", "scale"]],
+  highlight_words: ["Highlight timed words", false],
+  highlight_color: ["Active word color", "#FFD93D"],
+  emphasis_words: ["Emphasized words (separate with spaces or commas)", ""],
+  emphasis_color: ["Emphasis color", "#FFD93D"],
 };
 const SUBTITLE_PRESETS = {
   hormozi: { font: "Montserrat", font_size: 68, bold: true, text_color: "#FFD93D", outline_width: 7, margin_y: 520 / 1920, shadow: 0, uppercase: true },
@@ -32,26 +37,34 @@ const EFFECT_FIELDS = {
   audio_fade_out: ["Audio fade out (seconds)", 0, 0, 5, 0.1],
   text_overlay: ["Text overlay", ""],
   text_position: ["Overlay position", "top", ["top", "middle", "bottom"]],
+  auto_zoom: ["Punch in on timed emphasized words", false],
+  transition: ["Sequence transition", "cut", ["cut", "fade", "slide"]],
+  transition_duration: ["Transition duration (seconds)", 0.3, 0.05, 2, 0.05],
 };
 const EDITOR_FIELDS = ["title", "start", "end", "crop_x", "crop_y",
   "caption_edits", "caption_track", "style", "subtitle_layout", "effects", "editor_drafts"];
 const editorHistory = new WeakMap();
 let editorHook = null, previewSourceTime = 0, previewTimeConfirmed = false;
 
-function validOverlayText(text) {
-  return typeof text === "string" && Array.from(text).length <= 120 &&
+function validOverlayText(text, limit = 120) {
+  return typeof text === "string" && Array.from(text).length <= limit &&
     !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u.test(text);
 }
 function editorValues(fields, value) {
-  return Object.fromEntries(Object.entries(fields).map(([key, [, fallback, min, max]]) => {
+  const normalized = Object.fromEntries(Object.entries(fields).map(([key, [, fallback, min, max]]) => {
     const item = value?.[key];
     const valid = typeof fallback === "number" ? Number.isFinite(item) && item >= min && item <= max
       : typeof fallback === "boolean" ? typeof item === "boolean"
       : Array.isArray(min) ? min.includes(item)
       : fallback.startsWith("#") ? typeof item === "string" && /^#[0-9a-f]{6}$/i.test(item)
-      : validOverlayText(item);
+      : validOverlayText(item, key === "emphasis_words" ? 500 : 120);
     return [key, valid ? item : fallback];
   }));
+  for (const key of fields === EFFECT_FIELDS ? ["auto_zoom", "transition", "transition_duration"] : ["animation", "highlight_words", "highlight_color", "emphasis_words", "emphasis_color"])
+    if (normalized[key] === fields[key]?.[1]) delete normalized[key];
+  if (fields === EFFECT_FIELDS) for (const key of ["overlays", "keyframes", "segments", "tracks"])
+    if (Array.isArray(value?.[key])) normalized[key] = JSON.parse(JSON.stringify(value[key]));
+  return normalized;
 }
 function hookEditorFields(hook) {
   return { style: hook.style || activeSubtitleMode,
@@ -177,6 +190,7 @@ function initializeEditor() {
   });
   new ResizeObserver(applyEditorPreview).observe(document.getElementById("preview-canvas-container"));
   renderSavedLayouts();
+  initializeCreativeEditor();
 }
 function activateEditorHook(hook) {
   const changed = editorHook !== hook;
@@ -196,24 +210,27 @@ function syncEditor() {
   for (const field of document.querySelectorAll("[data-editor-group]")) {
     const group = field.dataset.editorGroup, key = field.dataset.editorKey;
     const value = (values[group] || (hook && group === "subtitle_layout" ? previewSubtitleLayout(hook) : editorValues(group === "subtitle_layout" ? SUBTITLE_FIELDS : EFFECT_FIELDS)))[key];
-    if (field.type === "checkbox") field.checked = value; else field.value = value;
+    if (field.type === "checkbox") field.checked = value ?? (group === "subtitle_layout" ? SUBTITLE_FIELDS : EFFECT_FIELDS)[key][1];
+    else field.value = value ?? (group === "subtitle_layout" ? SUBTITLE_FIELDS : EFFECT_FIELDS)[key][1];
     if (hook?.editor_drafts?.[field.id] !== undefined) field.value = hook.editor_drafts[field.id];
     field.setAttribute("aria-invalid", String(!validEditorField(field)));
   }
   document.getElementById("layout-mode").textContent = hook?.subtitle_layout ? "Custom layout" : "Using selected subtitle preset";
   document.getElementById("editor-field-error").textContent = editorValidationError(hook);
   updateOverlayCount();
+  syncCreativeEditor();
   renderTimeline();
   updateEditorControls();
 }
 function updateEditorControls() {
   const hook = selectedHook(), locked = !hook || studioBusy() || sourceChanged();
-  document.querySelectorAll("[data-editor-group], #clip-title, .editor-timeline input, .editor-timeline button, .editor-library button, .editor-library input, .editor-library select, #reset-effects, #layout-reset")
+  document.querySelectorAll("[data-editor-group], #clip-title, .editor-timeline input, .editor-timeline button, .editor-library button, .editor-library input, .editor-library select, .creative-section input, .creative-section button, .creative-section select, #reset-effects, #layout-reset")
     .forEach(field => { field.disabled = locked; });
   const history = hook && historyFor(hook);
   document.getElementById("editor-undo").disabled = locked || !history.undo.length;
   document.getElementById("editor-redo").disabled = locked || !history.redo.length;
   document.getElementById("caption-undo").disabled = locked || !history.undo.length;
+  updateCreativeControls();
 }
 function editorClipTitle(value) {
   return Array.from(typeof value === "string" ? value : "").slice(0, 100).join("");
@@ -230,11 +247,14 @@ function editClipTitle(field) {
 }
 function validEditorField(field) {
   return field.checkValidity() && !field.value.includes("\0") &&
-    (field.id !== "effect-text-overlay" || validOverlayText(field.value));
+    (field.id !== "effect-text-overlay" || validOverlayText(field.value)) &&
+    (field.id !== "layout-emphasis-words" || validOverlayText(field.value, 500));
 }
 function editorValidationError(hook) {
+  if (hook?.editor_drafts?.["layout-emphasis-words"] !== undefined)
+    return "Use up to 500 characters for emphasized words. Remove any control characters.";
   return hook?.editor_drafts && Object.keys(hook.editor_drafts).length
-    ? "Enter values within the labeled limits. Text overlays allow up to 120 Unicode characters and no control characters except tabs and line breaks." : "";
+    ? "Enter values within the labeled limits. Text overlays allow up to 120 Unicode characters and no control characters except tabs and line breaks." : creativeValidationError(hook);
 }
 function updateOverlayCount() {
   document.getElementById("overlay-character-count").textContent = `${Array.from(document.getElementById("effect-text-overlay").value).length} / 120 characters`;
@@ -356,6 +376,7 @@ function updateTimelineClock() {
 }
 function seekEditor(seconds) {
   if (!selectedHook() || sourceChanged() || studioBusy() || !Number.isFinite(seconds)) return;
+  stopCompositionPreview(true);
   previewSourceTime = Math.max(0, Math.min(timelineDuration(), seconds)); previewTimeConfirmed = false;
   for (const id of ["local-source-preview", "local-source-canvas"]) {
     const video = document.getElementById(id);
@@ -402,7 +423,7 @@ function applyEditorPreview() {
   if (!hook) return;
   const effect = editorValues(EFFECT_FIELDS, hook.effects), layout = previewSubtitleLayout(hook);
   const video = document.getElementById("local-source-canvas"), canvas = document.getElementById("preview-canvas-container");
-  const local = /^local:/.test(sourceForHooks), time = previewSourceTime - hook.start, duration = hook.end - hook.start;
+  const local = /^local:/.test(sourceForHooks), time = creativeTime(hook), duration = creativeDuration(hook);
   const fade = fadeAt(time, duration, effect.video_fade_in, effect.video_fade_out);
   video.style.transform = `scale(${effect.zoom})`;
   video.style.filter = `brightness(${Math.max(0, 1 + effect.brightness)}) contrast(${effect.contrast}) saturate(${effect.saturation})`;
@@ -437,6 +458,7 @@ function applyEditorPreview() {
   fitEditorPreviewText(text, canvas.clientHeight * (1 - 2 * layout.margin_y) - 2 * layout.outline_width * scale);
   fitEditorPreviewText(overlay, canvas.clientHeight * 0.76 - 10 * scale);
   captions.style.opacity = 1;
+  applyCreativePreview(hook, effect, layout, canvas, scale);
   document.getElementById("editor-preview-note").textContent = currentPreviewMode === "player"
     ? "Source playback shows the original video. Switch to canvas for an approximate edit preview, or render a draft to verify the output."
     : local

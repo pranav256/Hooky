@@ -361,6 +361,99 @@ def test_local_video_deletion_refuses_running_jobs_and_removes_unreferenced_uplo
     assert response.status_code == 200 and not folder.exists()
 
 
+@pytest.mark.parametrize("filename,mime", [("narration.mp3", "audio/"), ("interview.MP4", "video/mp4")])
+def test_uploaded_audio_track_keeps_opaque_reference_and_playable_mime(monkeypatch, filename, mime):
+    monkeypatch.setattr(server, "probe_audio", lambda path: {"duration": 8, "kind": "audio"})
+    response = client.post("/api/sources?kind=audio", content=b"fixture audio",
+                           headers={"X-Filename": filename})
+    assert response.status_code == 200
+    source = response.json()
+    assert source["kind"] == "audio" and source["url"].startswith("local:")
+    audio = client.get(f"/api/sources/{source['id']}/video")
+    assert audio.status_code == 200 and audio.content == b"fixture audio"
+    assert audio.headers["content-type"].startswith(mime)
+    assert client.post("/api/sources", content=b"fixture", headers={"X-Filename": "sound.mp3"}).status_code == 400
+
+
+def test_audio_track_rejects_silent_video_and_removes_the_upload(monkeypatch):
+    monkeypatch.setattr("hooky.web.sources.probe_media", lambda path: {"streams": [{"codec_type": "video"}]})
+    response = client.post("/api/sources?kind=audio", content=b"fixture", headers={"X-Filename": "silent.mp4"})
+    assert response.status_code == 400 and "audio" in response.json()["detail"]
+    assert not list((server._job_manager().directory.parent / "web_sources").iterdir())
+
+
+@pytest.mark.parametrize("owner", ["job", "project"])
+def test_deleting_composition_source_preserves_referenced_media(owner):
+    from uuid import uuid4
+    source_id = uuid4().hex
+    root = server._job_manager().directory.parent
+    folder = root / "web_sources" / source_id
+    folder.mkdir(parents=True)
+    (folder / "source.mp4").write_bytes(b"fixture")
+    effects = {"tracks": [{"source": "local:" + source_id}]}
+    if owner == "job":
+        server._job_manager().jobs["layers"] = {"status": "running", "request": {"clips": [{"effects": effects}]}}
+    else:
+        projects = root / "web_projects"
+        projects.mkdir(parents=True)
+        (projects / "fixture.json").write_text(json.dumps({"studio": {"hooks": [{"effects": effects}]}}), encoding="utf-8")
+    assert client.delete(f"/api/sources/{source_id}").status_code == 409
+    assert (folder / "source.mp4").read_bytes() == b"fixture"
+
+
+def test_caption_download_uses_reordered_sequence_timing():
+    payload = {"start": 0, "end": 1, "cues": [{"start": 10, "end": 12, "text": "First"},
+                                                   {"start": 20, "end": 22, "text": "Second"}],
+               "effects": {"segments": [{"start": 20, "end": 22}, {"start": 10, "end": 12}]}}
+    response = client.post("/api/captions/export", json=payload)
+    assert response.status_code == 200
+    assert "00:00:00,000 --> 00:00:02,000\r\nSecond" in response.text
+    assert "00:00:02,000 --> 00:00:04,000\r\nFirst" in response.text
+
+
+def test_caption_download_limits_source_cues_before_repeating_cuts():
+    cues = [{"start": i, "end": i + 1, "text": f"Line {i}"} for i in range(101)]
+    payload = {"start": 0, "end": 1, "cues": cues,
+               "effects": {"segments": [{"start": 0, "end": 101}] * 2}}
+    response = client.post("/api/captions/export", json=payload)
+    assert response.status_code == 200
+    assert response.text.endswith("202\r\n00:03:21,000 --> 00:03:22,000\r\nLine 100\r\n\r\n")
+    payload["cues"] = cues + [{"start": i, "end": i + 1, "text": "Extra"} for i in range(101, 201)]
+    assert client.post("/api/captions/export", json=payload).status_code == 400
+
+
+def test_caption_download_keeps_distinct_cues_clipped_to_the_same_cut():
+    payload = {"start": 0, "end": 1, "cues": [{"start": 1, "end": 5, "text": "First"},
+                                              {"start": 2, "end": 6, "text": "Second"}],
+               "effects": {"segments": [{"start": 3, "end": 4}]}}
+    response = client.post("/api/captions/export", json=payload)
+    assert response.status_code == 200
+    assert response.text.count("00:00:00,000 --> 00:00:01,000") == 2
+    assert "First" in response.text and "Second" in response.text
+
+
+def test_draft_composition_bounds_layers_and_sequence_without_mutating_final_settings():
+    payload = {"url": "https://example.com/video", "start": 0, "end": 30,
+               "effects": {"segments": [{"start": 20, "end": 28}, {"start": 1, "end": 9}],
+                           "overlays": [{"text": "Later", "start": 11, "end": 14}]}}
+    response = client.post("/api/jobs/draft", json=payload)
+    assert response.status_code == 200
+    saved = server._job_manager().jobs[response.json()["job_id"]]["request"]
+    assert saved["effects"]["segments"] == [{"start": 20, "end": 28}, {"start": 1, "end": 3}]
+    assert saved["effects"]["overlays"] == []
+    assert payload["effects"]["overlays"][0]["start"] == 11
+
+
+def test_composition_source_ranges_and_layer_bounds_are_validated_before_job_start():
+    payload = {"url": "https://example.com/video", "start": 0, "end": 2,
+               "effects": {"overlays": [{"text": "Late", "start": 1, "end": 3}]}}
+    response = client.post("/api/jobs/render_clip", json=payload)
+    assert response.status_code == 400 and "beyond" in response.text
+    payload["effects"] = {"tracks": [{"start": 0, "end": 1, "source": "local:" + "a" * 32}]}
+    response = client.post("/api/jobs/render_clip", json=payload)
+    assert response.status_code == 400 and "unavailable" in response.text
+
+
 def test_deleting_project_removes_saved_snapshot(project_payload):
     saved = client.post("/api/projects", json=project_payload)
     assert saved.status_code == 200
@@ -954,6 +1047,26 @@ def project_payload():
             "caption_edits": [{"start": 1, "end": 5, "text": "Corrected name"}],
         }],
     }}
+
+
+def test_creative_settings_and_real_words_survive_named_project(project_payload):
+    hook = project_payload["studio"]["hooks"][0]
+    hook["caption_edits"] = []
+    hook["cues"][0]["words"] = [{"start": 1, "end": 2, "word": "Original"},
+                                 {"start": 3, "end": 5, "word": "name"}]
+    hook["subtitle_layout"] = {"animation": "pop", "highlight_words": True, "emphasis_words": "name"}
+    hook["effects"] = {"segments": [{"start": 8, "end": 10}, {"start": 1, "end": 3}],
+                       "overlays": [{"text": "Keep", "start": 1, "end": 3}],
+                       "keyframes": [{"time": 1, "zoom": 1.3}]}
+    created = client.post("/api/projects", json=project_payload)
+    assert created.status_code == 200, created.text
+    reopened = client.get("/api/projects/" + created.json()["id"]).json()["studio"]["hooks"][0]
+    assert reopened["cues"] == hook["cues"]
+    assert reopened["subtitle_layout"]["animation"] == "pop"
+    assert reopened["effects"]["segments"] == hook["effects"]["segments"]
+    assert reopened["duration"] == "4.0s"
+    hook["effects"]["overlays"][0]["end"] = 5
+    assert client.post("/api/projects", json=project_payload).status_code == 400
 
 
 def test_caption_track_round_trips_projects_and_render_requests(project_payload):

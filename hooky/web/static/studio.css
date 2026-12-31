@@ -1640,3 +1640,29 @@ body:has(#cover-studio[open]) { overflow: hidden; }
   .cover-stage { padding: .65rem; gap: .5rem; }
   .cover-actions > * { flex-grow: 1; justify-content: center; }
 }
+
+.creative-section { margin-top: 12px; }
+.creative-section summary { cursor: pointer; }
+.creative-item { min-width: 0; border: 1px solid var(--hooky-line, #334155); border-radius: 8px; padding: 12px; margin: 12px 0; }
+.creative-item legend { padding: 0 6px; text-transform: capitalize; }
+.creative-item .caption-actions { margin-top: 10px; flex-wrap: wrap; }
+.creative-item input[type="file"] { display: block; max-width: 100%; margin-top: 6px; }
+.creative-section > label { display: grid; gap: 6px; margin: 10px 0; }
+.creative-section > button { margin: 6px 8px 6px 0; }
+.creative-section output { display: block; font-variant-numeric: tabular-nums; }
+.caption-word-editor { margin-top: 10px; }
+.caption-word-editor > summary { cursor: pointer; font-size: 12px; }
+.caption-word-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 10px 0; align-items: end; }
+.caption-word-row > span { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.caption-word-row label { display: grid; gap: 4px; font-size: 11px; }
+.caption-word-row input { min-width: 0; width: 100%; padding: 8px; color: var(--hooky-text, #e2e8f0); background: var(--hooky-bg, #0f172a); border: 1px solid var(--hooky-line, #334155); border-radius: 5px; }
+.creative-base-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#creative-preview-layers { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#creative-preview-tracks, #creative-preview-overlays { position: absolute; inset: 0; }
+.creative-preview-layer { position: absolute; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; font-family: Arial, sans-serif; font-weight: 700; line-height: 1.15; text-align: center; -webkit-text-stroke: .3px #000; paint-order: stroke fill; }
+.creative-preview-layer svg { display: block; }
+.canvas-caption-text { transform-origin: center; }
+@media (prefers-reduced-motion: reduce) { .creative-preview-layer, .canvas-caption-text { transition: none; } }
+
+.creative-item .caption-actions > label { min-width: 0; grid-column: 1 / -1; }
+.caption-word-row input { min-height: 44px; }

@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from uuid import uuid4
 from pathlib import Path
 
@@ -77,37 +78,107 @@ class IncompleteRenderError(RuntimeError):
     """A successful FFmpeg process did not produce a complete clip."""
 
 
-def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
-              ass_path: Path | None = None, framing: str = "center",
-              background_height: int = 0, label: str = "", *,
-              crop_x: float = 0.5, crop_y: float = 0.5, draft: bool = False,
-              effects: dict | None = None) -> Path:
-    """Render ``[start, end]`` from the master as a centered 9:16 Reel."""
-    if end <= start:
-        raise ValueError("clip end must be greater than clip start")
-    duration = end - start
-    fx = validate_effects(effects)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    vf = vertical_crop_filter(framing, background_height, crop_x, crop_y)
-    if fx:
-        vf = "setpts=PTS-STARTPTS," + vf
-    if fx and fx["zoom"] != 1:
+def _run_filter_command(cmd: list[str], option: str) -> subprocess.CompletedProcess[str]:
+    position = cmd.index(option)
+    graph = cmd[position + 1]
+    if len(graph) <= 12000:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    output = Path(cmd[-1])
+    path = output.with_name(f".{uuid4().hex}.filters")
+    name, fallback = (("filter:v", "-filter_script:v") if option == "-vf" else
+                      ("filter_complex", "-filter_complex_script"))
+    cmd[position:position+2] = [f"-/{name}", str(path)]
+    try:
+        path.write_text(graph, encoding="utf-8")
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+        if result.returncode and not output.exists() and f"Unrecognized option '/{name}'" in (result.stderr or ""):
+            cmd[position] = fallback
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+        return result
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _primary_video_filters(fx: dict, duration: float, draft: bool, motion_keys: list[dict] | None) -> str:
+    from .composition import motion_filter
+
+    if motion_keys is not None:
+        if not isinstance(motion_keys, list) or len(motion_keys) > 32768:
+            raise ValueError("Resolved motion exceeds the supported envelope size.")
+        from .editor import _number
+
+        previous = -1.0
+        resolved = []
+        for frame in motion_keys:
+            if not isinstance(frame, dict):
+                raise ValueError("Resolved motion keyframes must be objects.")
+            time = _number(frame, "time", 0, duration, 0)
+            if time <= previous:
+                raise ValueError("Resolved motion keyframes need increasing times.")
+            previous = time
+            item = {"time": time}
+            for key, low, high in (("zoom", 1, 3), ("x", 0, 1), ("y", 0, 1)):
+                item[key] = _number(frame, key, low, high, 0.5 if key != "zoom" else 1)
+            resolved.append(item)
+        if resolved:
+            fx = {**fx, "keyframes": resolved}
+    vf = ""
+    if fx["zoom"] != 1 and not fx.get("keyframes"):
         zoom_width = max(2, round(CLIP_WIDTH * fx["zoom"] / 2) * 2)
         zoom_height = max(2, round(CLIP_HEIGHT * fx["zoom"] / 2) * 2)
         vf += f",scale={zoom_width}:{zoom_height}:flags=bicubic,crop={CLIP_WIDTH}:{CLIP_HEIGHT}"
     if draft:
         vf += ",scale=360:640"
+    vf += motion_filter(fx, 360 if draft else CLIP_WIDTH, 640 if draft else CLIP_HEIGHT, 24 if draft else TARGET_FPS)
+    if fx["brightness"] != 0 or fx["contrast"] != 1 or fx["saturation"] != 1:
+        vf += (f",eq=brightness={_effect_number(fx['brightness'])}"
+               f":contrast={_effect_number(fx['contrast'])}"
+               f":saturation={_effect_number(fx['saturation'])}")
+    fade_in = min(fx["video_fade_in"], duration)
+    fade_out = min(fx["video_fade_out"], duration)
+    if fade_in > 0:
+        vf += f",fade=t=in:st=0:d={fade_in:.3f}"
+    if fade_out > 0:
+        vf += f",fade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}"
+    return vf
+
+
+def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
+              ass_path: Path | None = None, framing: str = "center",
+              background_height: int = 0, label: str = "", *,
+              crop_x: float = 0.5, crop_y: float = 0.5, draft: bool = False,
+              effects: dict | None = None, source_paths: dict[str, Path] | None = None,
+              motion_keys: list[dict] | None = None) -> Path:
+    """Render ``[start, end]`` from the master as a centered 9:16 Reel."""
+    if end <= start:
+        raise ValueError("clip end must be greater than clip start")
+    duration = end - start
+    fx = validate_effects(effects)
+    if fx and (fx.get("segments") or fx.get("tracks")):
+        from .composition import render_composition
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="hooky-compose-", dir=out_path.parent) as directory:
+            composed, composed_duration = render_composition(
+                video_path, start, end, Path(directory) / "composition.mp4", framing=framing,
+                crop_x=crop_x, crop_y=crop_y, draft=draft, effects=fx, source_paths=source_paths,
+                motion_keys=motion_keys,
+            )
+            final_effects = {key: fx[key] for key in ("text_overlay", "text_position", "overlays") if key in fx}
+            return cut_clip(composed, 0, composed_duration, out_path, ass_path, framing="center",
+                            label=label, draft=draft, effects=final_effects)
+    if fx is None and motion_keys is not None:
+        fx = validate_effects({})
     if fx:
-        if fx["brightness"] != 0 or fx["contrast"] != 1 or fx["saturation"] != 1:
-            vf += (f",eq=brightness={_effect_number(fx['brightness'])}"
-                   f":contrast={_effect_number(fx['contrast'])}"
-                   f":saturation={_effect_number(fx['saturation'])}")
-        fade_in = min(fx["video_fade_in"], duration)
-        fade_out = min(fx["video_fade_out"], duration)
-        if fade_in > 0:
-            vf += f",fade=t=in:st=0:d={fade_in:.3f}"
-        if fade_out > 0:
-            vf += f",fade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}"
+        from .composition import validate_effect_timing
+
+        validate_effect_timing(fx, duration)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    vf = vertical_crop_filter(framing, background_height, crop_x, crop_y)
+    if fx:
+        vf = "setpts=PTS-STARTPTS," + vf + _primary_video_filters(fx, duration, draft, motion_keys)
+    elif draft:
+        vf += ",scale=360:640"
     if ass_path is not None:
         vf += f",{_subtitles_filter(ass_path)}"
     if label:
@@ -118,13 +189,22 @@ def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
                "borderw=3:bordercolor=black:x=(w-tw)/2:y=h*0.08")
     overlay_path: Path | None = None
     overlay_ass = ""
-    if fx and fx["text_overlay"].strip():
+    if fx and (fx["text_overlay"].strip() or fx.get("overlays")):
         overlay_path = out_path.with_name(f".{out_path.stem}.{uuid4().hex}.ass")
         overlay_ass = build_phrase_ass(
             [{"start": 0, "end": duration, "text": fx["text_overlay"]}], 0, duration, "clean",
             {**DEFAULT_SUBTITLE_LAYOUT, "position": fx["text_position"]},
             width=360 if draft else CLIP_WIDTH, height=640 if draft else CLIP_HEIGHT,
         )
+        if fx.get("overlays"):
+            from .subtitles import build_overlay_ass
+
+            timed_ass = build_overlay_ass(fx["overlays"], duration, width=360 if draft else CLIP_WIDTH,
+                                         height=640 if draft else CLIP_HEIGHT)
+            if overlay_ass:
+                overlay_ass += "\n".join(line for line in timed_ass.splitlines() if line.startswith("Dialogue:")) + "\n"
+            else:
+                overlay_ass = timed_ass
         vf += f",{_subtitles_filter(overlay_path)}"
 
     cmd = [
@@ -166,7 +246,7 @@ def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
     try:
         if overlay_path is not None:
             overlay_path.write_text(overlay_ass, encoding="utf-8", newline="\n")
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+        result = _run_filter_command(cmd, "-vf")
         if result.returncode != 0:
             raise _ffmpeg_error(result, "render", out_path.name)
         if not temporary.exists() or not _valid_render(temporary, duration, require_audio=require_audio):

@@ -7,6 +7,7 @@ import math
 import re
 
 POSITIONS = frozenset({"top", "middle", "bottom"})
+ANIMATIONS = frozenset({"none", "pop", "bounce", "slide", "scale"})
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _MISSING = object()
 
@@ -78,6 +79,88 @@ def _color(data: dict, key: str, default: str) -> str:
     return value
 
 
+def _text(data: dict, key: str, default: str = "", limit: int = 120) -> str:
+    value = data.get(key, default)
+    if (not isinstance(value, str) or len(value) > limit
+            or any((ord(char) < 0x20 and char not in "\n\t\r")
+                   or 0x7f <= ord(char) <= 0x9f for char in value)):
+        raise ValueError(f"'{key}' must be text of at most {limit} characters without control characters.")
+    return value
+
+
+def _items(data: dict, key: str, maximum: int) -> list[dict]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or len(value) > maximum or any(not isinstance(item, dict) for item in value):
+        raise ValueError(f"'{key}' must be a list of at most {maximum} objects.")
+    return value
+
+
+def _source(data: dict) -> dict:
+    if "source" not in data or data["source"] == "":
+        return {}
+    source = _text(data, "source", limit=512)
+    if not source.startswith("local:") or any(char.isspace() for char in source) or len(source) < 7:
+        raise ValueError("Additional media sources must be imported local sources.")
+    return {"source": source}
+
+
+def _window(data: dict) -> dict:
+    start = _number(data, "start", 0, 86400, 0)
+    end = _number(data, "end", 0, 86400, 0)
+    if end <= start:
+        raise ValueError("Layer or segment end must be after its start.")
+    return {"start": start, "end": end}
+
+
+def _creative_effects(value: dict) -> dict:
+    result = {}
+    overlays = []
+    for item in _items(value, "overlays", 24):
+        kind = _choice(item, "kind", frozenset({"text", "emoji", "sticker"}), "text")
+        text = _text(item, "text")
+        if not text.strip() or (kind == "sticker" and text not in {"star", "heart", "arrow", "spark"}):
+            raise ValueError("An overlay needs text, an emoji or a supported sticker.")
+        overlays.append({"kind": kind, "text": text, **_window(item),
+                         "x": _number(item, "x", 0, 1, 0.5), "y": _number(item, "y", 0, 1, 0.5),
+                         "size": _number(item, "size", 24, 240, 72),
+                         "color": _color(item, "color", "#FFFFFF"),
+                         "opacity": _number(item, "opacity", 0, 1, 1),
+                         "animation": _choice(item, "animation", ANIMATIONS, "none")})
+    if overlays:
+        result["overlays"] = overlays
+    frames = []
+    for item in _items(value, "keyframes", 64):
+        frame = {"time": _number(item, "time", 0, 86400, 0),
+                 "zoom": _number(item, "zoom", 1, 3, 1),
+                 "x": _number(item, "x", 0, 1, 0.5), "y": _number(item, "y", 0, 1, 0.5)}
+        if frames and frame["time"] <= frames[-1]["time"]:
+            raise ValueError("Motion keyframes need increasing, distinct times.")
+        frames.append(frame)
+    if frames:
+        result["keyframes"] = frames
+    if _boolean(value, "auto_zoom", False):
+        result["auto_zoom"] = True
+    segments = [{**_window(item), **_source(item)} for item in _items(value, "segments", 12)]
+    if segments:
+        result["segments"] = segments
+    transition = _choice(value, "transition", frozenset({"cut", "fade", "slide"}), "cut")
+    transition_duration = _number(value, "transition_duration", 0.05, 2, 0.3)
+    if transition != "cut":
+        result.update(transition=transition, transition_duration=transition_duration)
+    tracks = []
+    for item in _items(value, "tracks", 12):
+        tracks.append({"kind": _choice(item, "kind", frozenset({"video", "audio"}), "video"),
+                       **_window(item), **_source(item),
+                       "source_start": _number(item, "source_start", 0, 86400, 0),
+                       "x": _number(item, "x", 0, 1, 0.5), "y": _number(item, "y", 0, 1, 0.5),
+                       "width": _number(item, "width", 0.1, 1, 0.35),
+                       "volume": _number(item, "volume", 0, 2, 1),
+                       "opacity": _number(item, "opacity", 0, 1, 1)})
+    if tracks:
+        result["tracks"] = tracks
+    return result
+
+
 def validate_subtitle_layout(value: object) -> dict | None:
     if value is None:
         return None
@@ -95,6 +178,16 @@ def validate_subtitle_layout(value: object) -> dict | None:
         "margin_x": _number(value, "margin_x", 0.04, 0.25, 0.08),
         "margin_y": _number(value, "margin_y", 0.04, 0.35, 0.12),
     }
+    creative = {
+        "animation": _choice(value, "animation", ANIMATIONS, "none"),
+        "highlight_words": _boolean(value, "highlight_words", False),
+        "highlight_color": _color(value, "highlight_color", "#FFD93D"),
+        "emphasis_words": _text(value, "emphasis_words", limit=500),
+        "emphasis_color": _color(value, "emphasis_color", "#FFD93D"),
+    }
+    defaults = {"animation": "none", "highlight_words": False, "highlight_color": "#FFD93D",
+                "emphasis_words": "", "emphasis_color": "#FFD93D"}
+    layout.update({key: item for key, item in creative.items() if item != defaults[key]})
     return layout
 
 
@@ -120,6 +213,7 @@ def validate_effects(value: object) -> dict | None:
         "audio_volume": _number(value, "audio_volume", 0, 2, 1),
         "text_overlay": text,
         "text_position": _choice(value, "text_position", POSITIONS, "top"),
+        **_creative_effects(value),
     }
 
 

@@ -35,10 +35,12 @@ from hooky.doctor import dependency_checks
 from hooky.desktop import open_path
 from hooky.core.subtitles import STYLES
 from hooky.core.editor import clip_identity, validate_effects, validate_subtitle_layout
+from hooky.core.composition import bound_effects, composition_duration, validate_effect_timing
 from hooky.core.utils import validate_video_url, get_stream_durations
 from hooky.core.source_text import caption_srt, validate_caption_edits, validate_caption_track
 from hooky.web import projects
-from hooky.web.sources import LOCAL_SOURCE, MAX_UPLOAD_BYTES, VIDEO_SUFFIXES, local_source, probe_video
+from hooky.web.sources import (AUDIO_SUFFIXES, LOCAL_SOURCE, MAX_UPLOAD_BYTES, VIDEO_SUFFIXES,
+                               local_source, probe_audio, probe_video, source_references)
 from hooky.web.jobs import atomic_json, _redirected
 
 def _load_or_create_web_token() -> str:
@@ -571,8 +573,10 @@ async def analyze_video(request: Request):
 @app.post("/api/sources")
 async def upload_source(request: Request):
     filename = Path(unquote(request.headers.get("x-filename", "video.mp4")).replace("\\", "/")).name
-    if Path(filename).suffix.lower() not in VIDEO_SUFFIXES:
-        raise HTTPException(status_code=400, detail="Choose MP4, MOV, MKV, M4V or WebM video.")
+    audio = request.query_params.get("kind") == "audio"
+    if Path(filename).suffix.lower() not in (AUDIO_SUFFIXES | VIDEO_SUFFIXES if audio else VIDEO_SUFFIXES):
+        raise HTTPException(status_code=400, detail="Choose MP3, M4A, AAC, WAV, OGG, FLAC or a supported video with sound." if audio
+                            else "Choose MP4, MOV, MKV, M4V or WebM video.")
     root = _job_manager().directory.parent / "web_sources"
     if _redirected(root):
         raise HTTPException(status_code=400, detail="Source directory must not be redirected.")
@@ -585,14 +589,15 @@ async def upload_source(request: Request):
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="Local videos must be 2 GiB or smaller.")
+                    raise HTTPException(status_code=413, detail="Local media must be 2 GiB or smaller.")
                 await asyncio.to_thread(output.write, chunk)
         if not size:
-            raise HTTPException(status_code=400, detail="Choose a non-empty video file.")
+            raise HTTPException(status_code=400, detail="Choose a non-empty media file.")
         try:
-            metadata = await asyncio.to_thread(probe_video, path)
+            metadata = await asyncio.to_thread(probe_audio if audio else probe_video, path)
         except (ValueError, KeyError, StopIteration, OSError, subprocess.SubprocessError):
-            raise HTTPException(status_code=400, detail="Could not read this video. Choose a playable video with a duration of at most 24 hours.") from None
+            raise HTTPException(status_code=400, detail="Choose a file with playable audio lasting up to 24 hours." if audio
+                                else "Could not read this file. Choose playable media with a duration of at most 24 hours.") from None
         metadata.update(title=filename[:200], id=directory.name)
         atomic_json(directory / "metadata.json", metadata)
     except BaseException:
@@ -619,7 +624,7 @@ async def delete_source(source_id: str):
     reference = "local:" + source_id
     manager = _job_manager()
     if any(job.get("status") in {"running", "cancelling"} and
-           (job.get("request", {}).get("url") == reference or job.get("request", {}).get("target") == reference)
+           reference in source_references(job.get("request"))
            for job in manager.jobs.values()):
         raise HTTPException(status_code=409, detail="This video is in use by a running job. Wait for it to finish before deleting it.")
     projects_dir = manager.directory.parent / "web_projects"
@@ -627,7 +632,7 @@ async def delete_source(source_id: str):
         if _redirected(snapshot):
             continue
         try:
-            if json.loads(snapshot.read_text(encoding="utf-8")).get("studio", {}).get("url") == reference:
+            if reference in source_references(json.loads(snapshot.read_text(encoding="utf-8"))):
                 raise HTTPException(status_code=409, detail="A saved project uses this video. Delete that project first.")
         except (OSError, ValueError, AttributeError):
             continue
@@ -644,7 +649,7 @@ async def export_captions(data: dict):
     try:
         track = validate_caption_track(data["caption_track"]) if "caption_track" in data else None
         content = caption_srt(data.get("cues"), data.get("start"), data.get("end"),
-                              data.get("caption_edits", []), track)
+                              data.get("caption_edits", []), track, effects=data.get("effects"))
     except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return Response(content, media_type="application/x-subrip; charset=utf-8",
@@ -691,6 +696,12 @@ def _clip_payload(data: dict, settings: dict[str, str] | None = None) -> dict:
                 payload[key] = validator(data[key])
             except (ValueError, OverflowError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from None
+    try:
+        validate_effect_timing(payload.get("effects"), composition_duration(start, end, payload.get("effects")))
+        for reference in source_references({"effects": payload.get("effects")}):
+            local_source(reference, _job_manager().directory.parent / "web_sources")
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return payload
 
 
@@ -769,7 +780,8 @@ def _completed_job_clips(job: dict, seen: set[str] | None = None, *, verify: boo
                     continue
                 try:
                     streams = get_stream_durations(path) if size > 1000 else {}
-                    duration = float(planned[index]["end"]) - float(planned[index]["start"])
+                    duration = composition_duration(float(planned[index]["start"]), float(planned[index]["end"]),
+                                                    planned[index].get("effects"))
                     if "video" in streams and "audio" not in streams and not row.get("streams"):
                         raise HTTPException(status_code=409, detail="This clip has no saved stream receipt and contains no audio. Check it in Output Gallery before exporting again.")
                     if ("video" not in streams or not set(row.get("streams") or []).issubset(streams)
@@ -853,6 +865,8 @@ async def render_selected_clips(request: Request):
 @app.post("/api/jobs/draft")
 async def render_draft(request: Request):
     payload = _clip_payload(await _request_object(request))
+    if payload.get("effects") is not None:
+        payload["effects"] = bound_effects(payload["effects"], min(10, composition_duration(payload["start"], payload["end"], payload["effects"])))
     payload["end"] = min(payload["end"], payload["start"] + 10)
     payload["draft"] = True
     return await _launch("draft", payload)

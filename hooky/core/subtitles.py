@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 import subprocess
 import tempfile
@@ -227,7 +228,9 @@ def words_to_captions(words: list[dict]) -> list[dict]:
     if current:
         chunks.append(current)
     return [{"start": chunk[0]["start"], "end": chunk[-1]["end"],
-             "text": " ".join(w["word"] for w in chunk)} for chunk in chunks]
+             "text": " ".join(w["word"] for w in chunk),
+             "words": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in chunk]}
+            for chunk in chunks]
 
 
 def transcribe_source(video: Path, duration: float, cache_dir: Path,
@@ -505,6 +508,73 @@ def _phrase_text(text: str, max_chars: int) -> str:
     return r"\N".join(escaped)
 
 
+def emphasis_tokens(text: str) -> set[str]:
+    return {token.casefold().strip(_PUNCT_EDGES) for token in re.split(r"[\s,]+", text) if token.strip(_PUNCT_EDGES)}
+
+
+def _inline_color(color: str) -> str:
+    return "&H" + _ass_color(color)[4:] + "&"
+
+
+def caption_animation(animation: str, width: int, height: int, x: float, y: float) -> str:
+    if animation == "pop":
+        return r"{\fscx80\fscy80\t(0,140,\fscx110\fscy110)\t(140,280,\fscx100\fscy100)}"
+    if animation == "bounce":
+        return r"{\fscx100\fscy70\t(0,110,\fscy115)\t(110,280,\fscy100)}"
+    if animation == "scale":
+        return r"{\fscx65\fscy65\t(0,280,\fscx100\fscy100)}"
+    if animation == "slide":
+        return rf"{{\move({_ass_number(x)},{_ass_number(y - height * 0.04)},{_ass_number(x)},{_ass_number(y)},0,280)}}"
+    return ""
+
+
+def _styled_phrase(text: str, cue: dict, resolved: dict, start: float, clip_start: float,
+                   max_chars: int) -> str:
+    from .source_text import validate_caption_words
+
+    emphasis = emphasis_tokens(resolved.get("emphasis_words", ""))
+    word_indices = cue.get("_word_indices")
+    if word_indices is None:
+        words = validate_caption_words(cue.get("words", []), cue["start"], cue["end"], text)
+        word_indices = list(range(len(words)))
+    else:
+        words = validate_caption_words(cue.get("words", []), cue["start"], cue["end"],
+                                       " ".join(word["word"] for word in cue.get("words", [])))
+        tokens = text.split()
+        if (len(word_indices) != len(words) or len(set(word_indices)) != len(word_indices)
+                or any(type(index) is not int or not 0 <= index < len(tokens) for index in word_indices)
+                or any(tokens[index] != word["word"] for index, word in zip(word_indices, words))):
+            raise ValueError("Clipped word indices are invalid.")
+    timed_words = dict(zip(word_indices, words))
+    highlight = resolved.get("highlight_words", False) and bool(words)
+    if not emphasis and not highlight:
+        return _phrase_text(text, max_chars)
+    parts, index = [], 0
+    for token in re.split(r"(\s+)", text):
+        if not token:
+            continue
+        if token.isspace():
+            parts.append(_phrase_text(token, max_chars))
+            continue
+        marked = token.casefold().strip(_PUNCT_EDGES) in emphasis
+        color = resolved.get("emphasis_color", "#FFD93D") if marked else resolved["text_color"]
+        prefix = rf"\1c{_inline_color(color)}\b{1 if marked or resolved['bold'] else 0}"
+        if highlight and index in timed_words:
+            word = timed_words[index]
+            a = round((word["start"] - clip_start - start) * 1000)
+            b = round((word["end"] - clip_start - start) * 1000)
+            active_color = _inline_color(resolved.get("highlight_color", "#FFD93D"))
+            if a <= 0 < b:
+                prefix += rf"\1c{active_color}"
+            elif a > 0:
+                prefix += rf"\t({a},{a + 1},\1c{active_color})"
+            if b > 0:
+                prefix += rf"\t({b},{b + 1},\1c{_inline_color(color)})"
+        parts.append("{" + prefix + "}" + _phrase_text(token, max_chars))
+        index += 1
+    return "".join(parts)
+
+
 def build_phrase_ass(cues: list[dict], clip_start: float, clip_end: float,
                      style_name: str, layout: dict | None = None,
                      width: int = 1080, height: int = 1920) -> str:
@@ -577,11 +647,15 @@ def build_phrase_ass(cues: list[dict], clip_start: float, clip_end: float,
             continue
         # shortcut: conservative glyph estimates fit common fonts; verify unusual font overrides in a draft.
         max_chars = max(1, int((width - 2 * margin_lr - 2 * outline) / (font_size * 1.2)))
-        content = _phrase_text(text.upper() if uppercase else text, max_chars)
-        rows = sum(max(1, math.ceil(len(row) / max_chars)) for row in content.split(r"\N"))
+        plain = _phrase_text(text.upper() if uppercase else text, max_chars)
+        content = _styled_phrase(text, cue, resolved, start, clip_start, max_chars) if resolved else plain
+        rows = sum(max(1, math.ceil(len(row) / max_chars)) for row in plain.split(r"\N"))
         fitted_size = max(1, (height - 2 * margin_v - 2 * outline) / (rows * 1.5))
         if fitted_size < font_size:
             content = rf"{{\fs{_ass_number(fitted_size)}}}" + content
+        if resolved:
+            y = margin_v if alignment == 8 else height / 2 if alignment == 5 else height - margin_v
+            content = caption_animation(resolved.get("animation", "none"), width, height, width / 2, y) + content
         box = f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Box,,0,0,0,,{content}"
         line = f"Dialogue: 1,{_ass_time(start)},{_ass_time(end)},Sub,,0,0,0,,{content}"
         if background:
@@ -603,4 +677,57 @@ ScaledBorderAndShadow: yes
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+    return header + "\n".join(events) + "\n"
+
+
+STICKER_PATHS = {
+    "star": "m 50 0 l 61 35 98 35 68 57 79 94 50 72 21 94 32 57 2 35 39 35 50 0",
+    "heart": "m 50 90 b 40 82 0 55 0 25 b 0 -5 40 -5 50 20 b 60 -5 100 -5 100 25 b 100 55 60 82 50 90",
+    "arrow": "m 0 38 l 62 38 62 12 100 50 62 88 62 62 0 62 0 38",
+    "spark": "m 50 0 l 60 40 100 50 60 60 50 100 40 60 0 50 40 40 50 0",
+}
+
+
+def build_overlay_ass(overlays: list[dict], duration: float, *, width: int = 1080, height: int = 1920) -> str:
+    from .editor import validate_effects
+
+    overlays = (validate_effects({"overlays": overlays}) or {}).get("overlays", [])
+    if not overlays:
+        return ""
+    header = build_phrase_ass([{"start": 0, "end": duration, "text": "header"}], 0, duration,
+                              "clean", {}, width=width, height=height).split("Dialogue:", 1)[0]
+    events = []
+    for index, overlay in enumerate(overlays):
+        start, end = overlay["start"], min(duration, overlay["end"])
+        if end <= start:
+            continue
+        size = overlay["size"] * width / 1080
+        max_chars = max(1, int(width * 0.9 / (size * 1.2)))
+        text = _phrase_text(overlay["text"], max_chars)
+        rows = sum(max(1, math.ceil(len(row) / max_chars)) for row in text.split(r"\N"))
+        if overlay["kind"] == "sticker":
+            half_width = half_height = size * 0.55
+        else:
+            size = min(size, height * 0.9 / (rows * 1.5))
+            half_width = min(width * 0.45, max(len(row) for row in text.split(r"\N")) * size * 0.6)
+            half_height = rows * size * 0.75
+        x = max(half_width + width * 0.025, min(width - half_width - width * 0.025, overlay["x"] * width))
+        y = max(half_height + height * 0.025, min(height - half_height - height * 0.025, overlay["y"] * height))
+        tags = (rf"\an5\pos({_ass_number(x)},{_ass_number(y)})\fs{_ass_number(size)}"
+                rf"\1c{_inline_color(overlay['color'])}\alpha&H{round((1-overlay['opacity'])*255):02X}&\bord{_ass_number(2*width/1080)}")
+        if overlay["animation"] == "slide":
+            tags = tags.replace(rf"\pos({_ass_number(x)},{_ass_number(y)})", "")
+        if overlay["kind"] == "sticker":
+            tags += rf"\p1\bord0\fscx{_ass_number(size)}\fscy{_ass_number(size)}"
+            text = STICKER_PATHS[overlay["text"]]
+        elif overlay["kind"] == "emoji":
+            tags += r"\fnSegoe UI Emoji\bord0"
+        animated = caption_animation(overlay["animation"], width, height, x, y)
+        if overlay["kind"] == "sticker" and overlay["animation"] in {"pop", "bounce", "scale"}:
+            # Drawing coordinates are 100px, so caption scale percentages need the sticker's size.
+            for percent in (65, 70, 80, 100, 110, 115):
+                animated = animated.replace(f"fscx{percent}", f"fscxS{percent}").replace(f"fscy{percent}", f"fscyS{percent}")
+            for percent in (65, 70, 80, 100, 110, 115):
+                animated = animated.replace(f"fscxS{percent}", "fscx" + _ass_number(size*percent/100)).replace(f"fscyS{percent}", "fscy" + _ass_number(size*percent/100))
+        events.append(f"Dialogue: {index+2},{_ass_time(start)},{_ass_time(end)},Sub,,0,0,0,,{{{tags}}}{animated}{text}")
     return header + "\n".join(events) + "\n"
