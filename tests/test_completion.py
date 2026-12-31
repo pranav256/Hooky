@@ -28,6 +28,9 @@ def test_completion_candidates_cover_commands_and_value_choices() -> None:
     assert completion.candidates(["hooky", "make", "--auto-mode", ""], 3) == [
         "content", "duration",
     ]
+    assert completion.candidates(["hooky", "make", "--edit-style", ""], 3) == [
+        "dynamic", "basic",
+    ]
 
 
 def test_completion_rejects_unknown_shell_without_external_access(capsys) -> None:

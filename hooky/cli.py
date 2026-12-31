@@ -165,6 +165,8 @@ def _make(args: Sequence[str]) -> int:
     the resulting links are processed in the same command. Direct video paths
     retain the normal flag-based pipeline.
     """
+    if any(arg in {"-h", "--help", "--version", "--list-styles"} for arg in args):
+        return _pipeline(["--no-post", *args])
     if args:
         preflight = _preflight(entries=[])
         if preflight:

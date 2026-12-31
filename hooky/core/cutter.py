@@ -15,11 +15,12 @@ from uuid import uuid4
 from pathlib import Path
 
 from ..config import AUDIO_NORMALIZATION, CLIP_HEIGHT, CLIP_WIDTH, OUTPUT_DIR, TARGET_FPS
-from .editor import DEFAULT_SUBTITLE_LAYOUT, validate_effects
+from .editor import DEFAULT_SUBTITLE_LAYOUT, validate_effects, validate_subtitle_layout
 from .lowspec import (AUDIO_BITRATE, X264_CRF, X264_PRESET,
                       lowspec_encode_args, lowspec_input_args)
-from .source_text import CueIndex
-from .subtitles import build_ass, build_phrase_ass, FONT_OVERRIDE, STYLES
+from .source_text import CueIndex, validate_caption_edits
+from .subtitles import (build_ass, build_phrase_ass, words_to_captions,
+                        _positive_override, FONT_OVERRIDE, STYLES)
 from .utils import format_timestamp, has_audio, vertical_crop_filter, get_stream_durations
 from .checkpoints import atomic_json, digest, file_revision, source_id, clip_id
 
@@ -272,7 +273,9 @@ def encoding_profile() -> dict:
     """Cache identity shared by single-window clips and multi-window parts."""
     return {"video_args": _VIDEO_ARGS, "audio_bitrate": AUDIO_BITRATE,
             "audio_normalization": AUDIO_NORMALIZATION, "font": FONT_OVERRIDE,
-            "canvas": [CLIP_WIDTH, CLIP_HEIGHT]}
+            "canvas": [CLIP_WIDTH, CLIP_HEIGHT],
+            **{name: size for name in ("SUB_FONT_SIZE", "SUB_MAX_WORDS")
+               if (size := _positive_override(name))}}
 
 
 def make_cover(video_path: Path, timestamp: float, out_path: Path,
@@ -329,6 +332,36 @@ def cut_all_clips(video_path: Path, clips: list[dict], output_dir: Path | None =
     for i, clip in enumerate(clips, start=1):
         start, end = float(clip["start"]), float(clip["end"])
         selected_words = transcript.overlapping(start, end)
+        edit = clip.get("edit")
+        effects, layout, cues, paths = None, None, None, {}
+        duration = end - start
+        if edit is not None:
+            from .composition import composition_duration, remap_caption_cues, validate_effect_timing
+
+            if not isinstance(edit, dict):
+                raise ValueError("A clip edit must be an object.")
+            effects = validate_effects(edit.get("effects"))
+            duration = composition_duration(start, end, effects)
+            validate_effect_timing(effects or {}, duration)
+            layout = validate_subtitle_layout(edit.get("subtitle_layout"))
+            if "cues" in edit:
+                cues = validate_caption_edits(edit["cues"], max_phrases=max(200, len(words or [])))
+                if any(c["start"] < start or c["end"] > start + duration + 0.001 for c in cues):
+                    raise ValueError("Caption timing extends beyond the composition.")
+            elif layout is not None or (effects or {}).get("segments"):
+                relative = remap_caption_cues(words_to_captions(words or []), start, end, effects)
+                cues = words_to_captions([{**w, "start": start + w["start"],
+                                           "end": start + w["end"]}
+                                          for cue in relative for w in cue.get("words", [])])
+            sources = edit.get("source_paths", {})
+            if not isinstance(sources, dict):
+                raise ValueError("Composition sources must be a local path mapping.")
+            for item in [*(effects or {}).get("segments", []), *(effects or {}).get("tracks", [])]:
+                key = item.get("source", "")
+                if key:
+                    if key not in sources or not isinstance(sources[key], (str, Path)):
+                        raise ValueError("A composition source is unavailable. Relink the imported media.")
+                    paths[key] = Path(sources[key])
         identity = clip.get("clip_id") or clip_id(source_id(video_path), start, end)
         signature = {
             "version": 3, **source_signature,
@@ -338,22 +371,35 @@ def cut_all_clips(video_path: Path, clips: list[dict], output_dir: Path | None =
             "words": digest(selected_words) if selected_words else "",
             **encoding_profile(),
         }
+        if edit is not None:
+            signature["edit"] = {"version": 1, "effects": effects, "layout": layout,
+                "cues": cues, "sources": {key: file_revision(path) for key, path in paths.items()}}
         stem = f"reel_{identity}_{digest(signature)[:8]}"
         clip_path = output_dir / f"{stem}.mp4"
         cover_path = output_dir / f"{stem}_cover.jpg"
         ass_path: Path | None = None
-        if words:
-            ass_text = build_ass(selected_words, start, end, sub_style)
+        if words or cues:
+            ass_text = (build_phrase_ass(cues, start, start + duration, sub_style, layout)
+                        if cues is not None else build_ass(selected_words, start, end, sub_style))
             if ass_text:
                 ass_path = output_dir / f"{stem}.ass"
                 ass_path.write_text(ass_text, encoding="utf-8")
 
+        segments = (effects or {}).get("segments") or [{}]
+        media_paths = {"": video_path, **paths}
+        audio_sources = {item.get("source", "")
+                         for item in [*segments, *(effects or {}).get("tracks", [])]}
         cached = render_state.get(stem, {})
         can_resume = (cached.get("signature") == signature
-                      and _valid_render(clip_path, end - start, require_audio=has_audio(video_path)))
+                      and _valid_render(clip_path, duration, require_audio=any(
+                          has_audio(media_paths[key]) for key in audio_sources)))
         if not can_resume:
             framing = clip.get("framing", "center")
             cut_kwargs = {"ass_path": ass_path, "framing": framing}
+            if effects is not None:
+                cut_kwargs["effects"] = effects
+            if paths:
+                cut_kwargs["source_paths"] = paths
             if framing == "fit":
                 cut_kwargs["background_height"] = 480
             cut_clip(video_path, start, end, clip_path, **cut_kwargs)
@@ -375,8 +421,9 @@ def cut_all_clips(video_path: Path, clips: list[dict], output_dir: Path | None =
         if make_covers:
             try:
                 if not (can_resume and cover_path.exists() and cover_path.stat().st_size > 0):
-                    make_cover(video_path, start + 0.4, cover_path,
-                               framing=clip.get("framing", "center"))
+                    make_cover(clip_path if edit is not None else video_path,
+                               min(0.4, duration / 2) if edit is not None else start + 0.4,
+                               cover_path, framing="center" if edit is not None else clip.get("framing", "center"))
                 entry["cover"] = cover_path
             except RuntimeError as exc:
                 print(f"[cover] Skipping cover: {exc}", file=sys.stderr)

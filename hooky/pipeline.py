@@ -11,7 +11,8 @@ from .config import GEMINI_MODEL, GEMINI_FALLBACK_MODELS, OUTPUT_DIR
 from .core.captions import generate_captions
 from .core.checkpoints import (atomic_json, digest, file_revision, load_checkpoint,
                                save_checkpoint, source_id, clip_id)
-from .core.cutter import cut_all_clips
+from .core.cutter import cut_all_clips, encoding_profile
+from .core.creative import plan_edit
 from .core.highlights import (AUTO_CANDIDATES_PER_CHUNK, AUTO_MAX_CLIPS,
                               find_highlights, plan_auto_clips, snap_clip_boundaries)
 from .core.lowspec import WHISPER_MODEL, WHISPER_COMPUTE
@@ -19,7 +20,7 @@ from .core.logbook import PipelineProfile
 from .core.queue import QueueFullError, enqueue_clips
 from .core.source_text import CueIndex, caption_words, load_caption_file, sidecar_caption_file
 from .core.subtitles import transcribe
-from .core.utils import get_duration
+from .core.utils import get_duration, probe_media
 from .options import PipelineOptions
 
 
@@ -202,7 +203,7 @@ class Pipeline:
                 analysis_path or video, clips, transcript,
                 cache_path=cache_dir / "selected.words.json", duration=duration)
         if words:
-            clips = snap_clip_boundaries(clips, words, minimum, maximum)
+            clips = snap_clip_boundaries(clips, words, minimum, maximum, duration=duration)
         # Enforce source bounds, durations and non-overlap after speech snapping.
         bounded = []
         for c in clips:
@@ -221,6 +222,23 @@ class Pipeline:
             for c in clips:
                 if not transcript_words.overlapping(c["start"], c["end"]):
                     raise RuntimeError("Selected clip has no subtitle words; review speech before queueing")
+        with profile.stage("editing"):
+            source_size = None
+            for c in clips:
+                if o.framing != "auto":
+                    c["framing"] = o.framing
+                if o.edit_style == "dynamic" and "edit" not in c:
+                    if c.get("framing") == "fit" and source_size is None:
+                        stream = next((s for s in probe_media(video)["streams"]
+                                       if s.get("codec_type") == "video"), {})
+                        source_size = (stream.get("width", 0), stream.get("height", 0))
+                    c["edit"] = plan_edit(c, words,
+                        phrase_cues=transcript if self.last_subtitle_source == "source" else None,
+                        sub_style=o.sub_style, source_size=source_size)
+            if any("edit" in c for c in clips):
+                atomic_json(out_dir / "edit_plan.json", {"version": 1, "style": o.edit_style,
+                            "source": str(video), "render_profile": encoding_profile(),
+                            "subtitle_source": self.last_subtitle_source, "clips": clips})
 
         # The selected plan is independent of queue capacity. A partially made
         # source stays available until every selected clip is delivered.
@@ -265,7 +283,8 @@ class Pipeline:
                     "planned_clips": clips, "clips": list(items.values()),
                     "complete": False}
         atomic_json(manifest_path, manifest)
-        caption_signature = {"version": 3, "source": revision, "clips": batch,
+        caption_clips = [{key: value for key, value in c.items() if key != "edit"} for c in batch]
+        caption_signature = {"version": 3, "source": revision, "clips": caption_clips,
                              "context": context, "model": GEMINI_MODEL,
                              "fallbacks": GEMINI_FALLBACK_MODELS,
                              "spoken": digest(words)}
@@ -276,14 +295,11 @@ class Pipeline:
                 meta = self.state["generate_captions"](
                     [{"index": i + 1, **c,
                       "spoken": " ".join(w["word"] for w in transcript_words.overlapping(c["start"], c["end"]))[:2500]}
-                     for i, c in enumerate(batch)], video.name, context=context)
+                     for i, c in enumerate(caption_clips)], video.name, context=context)
                 if not isinstance(meta, list) or len(meta) != len(batch):
                     raise ValueError("Invalid caption count")
                 save_checkpoint(cache_dir / "captions.json", caption_signature, meta)
         with profile.stage("render"):
-            if getattr(o, "framing", "auto") != "auto":
-                for c in batch:
-                    c["framing"] = o.framing
             results = (self.state["cut_all_clips"](
                 video, batch, output_dir=out_dir, words=words, sub_style=o.sub_style,
                 make_covers=o.make_covers) if batch else [])

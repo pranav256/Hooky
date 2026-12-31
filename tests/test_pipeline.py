@@ -1,8 +1,69 @@
 ﻿"""Pipeline orchestration regressions; no model, network, or FFmpeg needed."""
 from pathlib import Path
+import json
+
+import pytest
 
 from hooky.options import PipelineOptions
 from hooky.pipeline import Pipeline
+
+
+@pytest.mark.parametrize("style", ["dynamic", "basic"])
+def test_automatic_edit_plan_reaches_renderer_without_extra_inference(tmp_path, monkeypatch, style):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    output = tmp_path / "output"
+    monkeypatch.setattr("hooky.pipeline.get_duration", lambda path: 30.0)
+    pipeline = Pipeline(PipelineOptions(out=output, no_upload=True, no_captions=True,
+                                        min_len=5, max_len=20, edit_style=style))
+    pipeline.state["find_highlights"] = lambda *args, **kwargs: [{"start": 5, "end": 15}]
+    pipeline.state["generate_captions"] = lambda *args, **kwargs: pytest.fail("no extra inference")
+    seen = []
+
+    def render(video, clips, output_dir, **kwargs):
+        seen.extend(clips)
+        path = output_dir / "clip.mp4"
+        path.write_bytes(b"rendered")
+        return [{"start": clips[0]["start"], "end": clips[0]["end"],
+                 "path": path, "subtitled": True, "cover": None}]
+
+    pipeline.state["cut_all_clips"] = render
+    job = pipeline.run(source, source_transcript=[
+        {"start": 5, "end": 15, "text": "The annual rent was 213,000 dollars."}])
+    assert job.complete and len(seen) == 1
+    if style == "dynamic":
+        plan = json.loads((output / "edit_plan.json").read_text(encoding="utf-8"))
+        assert plan["clips"][0]["edit"] == seen[0]["edit"]
+        assert seen[0]["edit"]["timing_source"] == "phrase"
+        assert seen[0]["edit"]["beats"]
+        assert not seen[0]["edit"]["effects"].get("overlays")
+    else:
+        assert "edit" not in seen[0]
+        assert not (output / "edit_plan.json").exists()
+
+
+def test_fitted_automatic_edit_uses_source_dimensions_without_inference(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    monkeypatch.setattr("hooky.pipeline.get_duration", lambda path: 30.0)
+    monkeypatch.setattr("hooky.pipeline.probe_media", lambda path: {"streams": [
+        {"codec_type": "video", "width": 1920, "height": 1080}]})
+    pipeline = Pipeline(PipelineOptions(out=tmp_path / "output", no_upload=True, no_captions=True,
+                                        min_len=5, max_len=20, framing="fit"))
+    pipeline.state["find_highlights"] = lambda *args, **kwargs: [{"start": 5, "end": 15}]
+    pipeline.state["generate_captions"] = lambda *args, **kwargs: pytest.fail("no extra inference")
+    seen = []
+
+    def render(video, clips, output_dir, **kwargs):
+        seen.extend(clips)
+        target = output_dir / "clip.mp4"
+        target.write_bytes(b"rendered")
+        return [{"start": 5, "end": 15, "path": target, "subtitled": True, "cover": None}]
+
+    pipeline.state["cut_all_clips"] = render
+    pipeline.run(source, source_transcript=[{"start": 5, "end": 15, "text": "It is 20 dollars."}])
+    overlay, = seen[0]["edit"]["effects"]["overlays"]
+    assert overlay["x"] < 0.3 and overlay["y"] < 0.25
 
 
 def test_selected_transcription_requests_only_clip_windows(tmp_path: Path) -> None:

@@ -591,7 +591,7 @@ def build_phrase_ass(cues: list[dict], clip_start: float, clip_end: float,
     if layout is None:
         resolved = None
         # Phrase-level rendering keeps the chosen preset's typography without karaoke timing.
-        font_size = style["font_size"] * scale
+        font_size = (_positive_override("SUB_FONT_SIZE") or style["font_size"]) * scale
         outline = style["outline"] * scale
         shadow = style["shadow"] * scale
         bold = -1 if style["bold"] else 0

@@ -36,6 +36,7 @@ class PipelineOptions:
     subtitle_source: str = SUBTITLE_SOURCE
     make_covers: bool = MAKE_COVERS
     profile: bool = False
+    edit_style: str = "dynamic"
 
     def __post_init__(self) -> None:
         if self.auto_mode not in {"content", "duration"}:
@@ -45,6 +46,8 @@ class PipelineOptions:
                 f"Unknown sub_style '{self.sub_style}'. Options: {', '.join(STYLES)}")
         if self.framing not in {"auto", "center", "fit"}:
             raise ValueError("framing must be auto, center, or fit")
+        if self.edit_style not in {"dynamic", "basic"}:
+            raise ValueError("edit_style must be dynamic or basic")
         if self.subtitle_source not in {"auto", "source", "whisper"}:
             raise ValueError("subtitle_source must be auto, source, or whisper")
 
@@ -63,6 +66,7 @@ class PipelineOptions:
             no_subs=getattr(args, "no_subs", False),
             sub_style=getattr(args, "sub_style", SUB_STYLE),
             framing=getattr(args, "framing", "auto"),
+            edit_style=getattr(args, "edit_style", "dynamic"),
             sub_lang=getattr(args, "sub_lang", SUB_LANG) or SUB_LANG,
             subtitle_source=(getattr(args, "subtitle_source", None) or SUBTITLE_SOURCE),
             make_covers=(MAKE_COVERS if getattr(args, "make_covers", None) is None

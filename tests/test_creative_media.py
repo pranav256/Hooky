@@ -128,3 +128,41 @@ def test_external_track_stays_in_the_corner_during_primary_zoom(tmp_path, creati
     red_width = sum(r > 140 and b < 100 for r, b in zip(middle[::3], middle[2::3]))
     assert red_width == pytest.approx(60, rel=0.1)
     assert yellow_count(frame(output, 1.8)) == 0
+
+
+def test_batch_applies_saved_edits_and_keeps_completed_variants(tmp_path, creative_source, monkeypatch):
+    from hooky.core import cutter
+
+    monkeypatch.delenv("SUB_FONT_SIZE", raising=False)
+    monkeypatch.delenv("SUB_MAX_WORDS", raising=False)
+    clip = {"start": 0.5, "end": 2.5, "edit": {
+        "subtitle_layout": {"font_size": 90, "text_color": "#00FF00"},
+        "effects": {
+            "segments": [{"start": 1.5, "end": 2.5}, {"start": 0.5, "end": 1.5}],
+            "overlays": [{"kind": "sticker", "text": "star", "start": 0.2, "end": 0.7,
+                          "color": "#FFFF00", "size": 180, "x": 0.25, "y": 0.25}]}}}
+    words = [{"start": 0.5, "end": 1.5, "word": "Early."},
+             {"start": 1.5, "end": 2.5, "word": "Late."}]
+    options = {"output_dir": tmp_path / "batch", "words": words, "sub_style": "clean"}
+    result = cutter.cut_all_clips(creative_source, [clip], **options)[0]
+    output = result["path"]
+    original, modified = output.read_bytes(), output.stat().st_mtime_ns
+    assert result["subtitled"] and result["cover"].is_file()
+    ass = output.with_suffix(".ass").read_text(encoding="utf-8")
+    assert ass.index("Late.") < ass.index("Early.")
+    active = frame(output, 0.4)
+    assert yellow_count(active) > 10
+    assert sum(g > 120 and r < 100 and b < 100
+               for r, g, b in zip(active[::3], active[1::3], active[2::3])) > 10
+    assert yellow_count(frame(output, 1.4)) == 0
+    durations = get_stream_durations(output)
+    assert durations["video"] == pytest.approx(2, abs=0.1)
+    assert durations["audio"] == pytest.approx(2, abs=0.1)
+    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(output),
+                    "-f", "null", "-"], check=True, capture_output=True, timeout=30)
+    reused = cutter.cut_all_clips(creative_source, [clip], **options)[0]
+    assert reused["path"] == output and output.stat().st_mtime_ns == modified
+    clip["edit"]["effects"]["overlays"][0]["color"] = "#FF00FF"
+    changed = cutter.cut_all_clips(creative_source, [clip], **options)[0]
+    assert changed["path"] != output and output.read_bytes() == original
+    assert yellow_count(frame(changed["path"], 0.4)) == 0

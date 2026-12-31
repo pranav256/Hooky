@@ -124,6 +124,19 @@ https://www.youtube.com/@TheDiaryOfACEO | limit=2 | scan=20
 
 On Windows, replace `./main.sh` with `.\main.ps1` in these examples.
 
+### Automatic editing
+
+`make` uses `--edit-style dynamic` by default. It saves an `edit_plan.json` beside the exports and applies small camera pushes to portrait crops. Short numerical quotes can appear in the upper-left corner when the measured source dimensions leave enough space above the fitted picture. Dense statements and sources without verified empty space keep their captions without an extra callout. Full-picture framing stays steady so source charts remain readable. Narration and sentence order are preserved.
+
+Captions keep the selected preset's font, weight and colors. Source captions retain phrase timing. Use local Whisper word timing for animated word highlights. Font-size overrides outside the editor's 24 to 100 range keep preset phrase rendering at the requested size while the other editing effects remain active.
+
+```bash
+./main.sh make interview.mp4 --edit-style dynamic --subtitle-source whisper --no-upload
+./main.sh make interview.mp4 --edit-style basic --no-upload
+```
+
+The editing stage uses local transcript data without another model request. Its automatic callouts use complete short statements containing figures. Custom comparisons, diagrams and sound effects use explicit timed local tracks through the engine's composition API. Keep the source and those assets with the saved plan. Review cuts, caption timing and the rendered clip before sharing.
+
 ### Turn a story into a series
 
 ```bash

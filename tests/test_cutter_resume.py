@@ -101,3 +101,169 @@ def test_render_validates_every_required_stream(tmp_path, monkeypatch, streams, 
     monkeypatch.setattr(cutter, "get_stream_durations", lambda path: streams)
     assert cutter._valid_render(output, 3, require_audio=require_audio) is valid
 
+
+def test_batch_renders_saved_edit_and_reuses_only_matching_effects(tmp_path, monkeypatch):
+    import copy
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    calls, covers = [], []
+
+    def render(video, start, end, output, **kwargs):
+        calls.append(kwargs)
+        output.write_bytes(b"rendered")
+        assert r"\t(" in kwargs["ass_path"].read_text(encoding="utf-8")
+        return output
+
+    def cover(video, timestamp, output, **kwargs):
+        covers.append(video)
+        output.write_bytes(b"cover")
+
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    monkeypatch.setattr(cutter, "make_cover", cover)
+    monkeypatch.setattr(cutter, "has_audio", lambda path: False)
+    monkeypatch.setattr(cutter, "_valid_render", lambda *args, **kwargs: True)
+    clip = {"start": 10, "end": 15, "edit": {
+        "cues": [{"start": 10, "end": 12, "text": "A complete thought"}],
+        "subtitle_layout": {"animation": "pop"},
+        "effects": {"overlays": [{"start": 0, "end": 2, "text": "Original figure"}],
+                    "keyframes": [{"time": 0, "zoom": 1}, {"time": 5, "zoom": 1.05}]}}}
+    first = cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out")
+    cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out")
+    assert len(calls) == 1
+    assert calls[0]["effects"]["overlays"][0]["text"] == "Original figure"
+    assert covers == [first[0]["path"]]
+    changed = copy.deepcopy(clip)
+    changed["edit"]["effects"]["overlays"][0]["text"] = "Revised figure"
+    second = cutter.cut_all_clips(source, [changed], output_dir=tmp_path / "out")
+    assert len(calls) == 2 and first[0]["path"] != second[0]["path"]
+    assert first[0]["path"].is_file()
+
+
+def test_batch_rejects_out_of_range_edit_before_render(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    monkeypatch.setattr(cutter, "cut_clip", lambda *args, **kwargs: pytest.fail("must validate first"))
+    with pytest.raises(ValueError, match="extends beyond"):
+        cutter.cut_all_clips(source, [{"start": 0, "end": 2, "edit": {"effects": {
+            "overlays": [{"start": 0, "end": 3, "text": "too late"}]}}}],
+            output_dir=tmp_path / "out", make_covers=False)
+
+
+def test_batch_applies_explicit_layout_to_source_words_without_explicit_cues(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    captured = []
+
+    def render(video, start, end, output, **kwargs):
+        captured.append(kwargs["ass_path"].read_text(encoding="utf-8"))
+        output.write_bytes(b"rendered")
+        return output
+
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    monkeypatch.setattr(cutter, "has_audio", lambda path: False)
+    monkeypatch.setattr(cutter, "_valid_render", lambda *args, **kwargs: True)
+    cutter.cut_all_clips(source, [{"start": 1, "end": 4, "edit": {"subtitle_layout": {
+        "font_size": 24, "text_color": "#00FF00"}}}], output_dir=tmp_path / "out",
+        make_covers=False, words=[{"start": 1, "end": 2, "word": "Hello"},
+                                 {"start": 2, "end": 3, "word": "world."}])
+    style = next(line for line in captured[0].splitlines() if line.startswith("Style: Sub,"))
+    assert style.split(",")[2:4] == ["24", "&H0000FF00"]
+
+
+def test_encoding_profile_tracks_active_subtitle_overrides(monkeypatch):
+    monkeypatch.setenv("SUB_FONT_SIZE", "20")
+    small = cutter.encoding_profile()
+    monkeypatch.setenv("SUB_FONT_SIZE", "120")
+    assert cutter.encoding_profile() != small
+    assert cutter.encoding_profile()["SUB_FONT_SIZE"] == 120
+
+
+def test_batch_remaps_source_words_to_the_ordered_cut_sequence(tmp_path, monkeypatch):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    captured = []
+
+    def render(video, start, end, output, **kwargs):
+        captured.append(kwargs["ass_path"].read_text(encoding="utf-8"))
+        output.write_bytes(b"rendered")
+        return output
+
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    monkeypatch.setattr(cutter, "has_audio", lambda path: False)
+    monkeypatch.setattr(cutter, "_valid_render", lambda *args, **kwargs: True)
+    cutter.cut_all_clips(source, [{"start": 0, "end": 6, "edit": {"effects": {
+        "segments": [{"start": 4, "end": 5}, {"start": 1, "end": 2}]}}}],
+        output_dir=tmp_path / "out", make_covers=False, words=[
+            {"start": 1.1, "end": 1.7, "word": "early."},
+            {"start": 4.1, "end": 4.7, "word": "late."}])
+    assert captured[0].lower().index("late.") < captured[0].lower().index("early.")
+
+
+def test_batch_refreshes_when_a_referenced_local_asset_changes(tmp_path, monkeypatch):
+    source, asset = tmp_path / "source.mp4", tmp_path / "chart.mp4"
+    source.write_bytes(b"source")
+    asset.write_bytes(b"chart-v1")
+    calls = []
+
+    def render(video, start, end, output, **kwargs):
+        calls.append(kwargs)
+        output.write_bytes(b"rendered")
+        return output
+
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    monkeypatch.setattr(cutter, "has_audio", lambda path: False)
+    monkeypatch.setattr(cutter, "_valid_render", lambda *args, **kwargs: True)
+    clip = {"start": 0, "end": 3, "edit": {"source_paths": {"local:chart": str(asset)},
+        "effects": {"tracks": [{"start": 0, "end": 2, "source": "local:chart", "volume": 0}]}}}
+    cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out", make_covers=False)
+    cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out", make_covers=False)
+    asset.write_bytes(b"chart-version-two")
+    cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out", make_covers=False)
+    assert len(calls) == 2
+    assert calls[0]["source_paths"] == {"local:chart": asset}
+
+
+def test_batch_supports_more_than_200_generated_one_word_captions(tmp_path, monkeypatch):
+    from hooky.core.creative import plan_edit
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    words = [{"start": i / 4, "end": (i + 1) / 4, "word": "word"} for i in range(240)]
+    monkeypatch.setenv("SUB_MAX_WORDS", "1")
+    monkeypatch.delenv("SUB_FONT_SIZE", raising=False)
+    clip = {"start": 0, "end": 60}
+    clip["edit"] = plan_edit(clip, words)
+
+    def render(video, start, end, output, **kwargs):
+        ass = kwargs["ass_path"].read_text(encoding="utf-8")
+        assert sum(line.startswith("Dialogue:") for line in ass.splitlines()) == 240
+        output.write_bytes(b"rendered")
+        return output
+
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    result = cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out",
+                                  make_covers=False, words=words)
+    assert result[0]["subtitled"]
+
+
+def test_batch_reuses_silent_replacement_when_original_source_has_audio(tmp_path, monkeypatch):
+    source, silent = tmp_path / "source.mp4", tmp_path / "silent.mp4"
+    source.write_bytes(b"source")
+    silent.write_bytes(b"silent")
+    calls = []
+
+    def render(video, start, end, output, **kwargs):
+        calls.append(output)
+        output.write_bytes(b"rendered")
+        return output
+
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    monkeypatch.setattr(cutter, "has_audio", lambda path: path == source)
+    monkeypatch.setattr(cutter, "get_stream_durations", lambda path: {"video": 2})
+    clip = {"start": 0, "end": 2, "edit": {"source_paths": {"local:silent": str(silent)},
+        "effects": {"segments": [{"start": 0, "end": 2, "source": "local:silent"}]}}}
+    for _ in range(2):
+        cutter.cut_all_clips(source, [clip], output_dir=tmp_path / "out", make_covers=False)
+    assert len(calls) == 1
+

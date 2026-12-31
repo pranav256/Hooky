@@ -43,6 +43,7 @@ PIPELINE_FLAGS = (
     "--no-captions",
     "--no-subs",
     "--sub-style",
+    "--edit-style",
     "--sub-lang",
     "--subtitle-source",
     "--covers",
@@ -83,6 +84,7 @@ PARTS_FLAGS = (
 )
 
 VALUE_FLAGS = {
+    "--edit-style",
     "--clips",
     "--auto-mode",
     "--min",
@@ -104,6 +106,7 @@ VALUE_FLAGS = {
 }
 
 VALUE_CANDIDATES = {
+    "--edit-style": ("dynamic", "basic"),
     "--auto-mode": ("content", "duration"),
     "--subtitle-source": ("auto", "source", "whisper"),
     "--mode": ("story", "number-only"),

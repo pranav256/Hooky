@@ -153,6 +153,12 @@ Rules:
   audio spike. Do not choose a moment only because it is loud.
 - A clip should contain ONE complete thought: start where the point begins,
   end where it finishes. Avoid stopping mid-sentence or mid-demo.
+- The opening must make sense to a viewer who missed everything before it.
+  Remove callbacks such as "to recap" when the next sentence stands alone.
+- Include the explanation, answer or consequence promised by the opening.
+  Reject a question that ends unanswered, even when its opening is striking.
+- Prefer one developed argument over a list of unrelated statistics. Preserve
+  qualifications, the relevant place and who each reported percentage describes.
 - Clips must NOT overlap each other.
 - Spread across different parts of the video when possible.
 
@@ -298,14 +304,18 @@ def _parse_clips(text: str, duration: float, clip_min: int = 1,
 # --- speech-aware boundary snapping -------------------------------------------
 
 class _Speech(CueIndex):
-    """Index pauses once for all proposed cuts. Preserve input order for word fallbacks."""
+    """Index pauses and sentence starts once for all proposed cuts."""
 
     def __init__(self, words: list[dict]):
         super().__init__(words)
         ordered = words if self.ordered else sorted(words, key=lambda w: w["start"])
+        self.word_starts = [word["start"] for word in ordered]
+        self.sentence_starts = [ordered[0]["start"]]
         self.resumes = []
-        pauses = [0.0, ordered[-1]["end"]]
+        pauses = [0.0, max(self.ends)]
         for previous, word in zip(ordered, ordered[1:]):
+            if (previous["word"] or "").strip().strip("\"'“”‘’()[]").endswith(SENTENCE_END):
+                self.sentence_starts.append(word["start"])
             if word["start"] - previous["end"] >= SNAP_MIN_GAP:
                 pauses.append(previous["end"])
                 self.resumes.append(word["start"])
@@ -314,11 +324,13 @@ class _Speech(CueIndex):
     def start(self, t: float, lo: float, hi: float) -> float:
         resumes = self.resumes[bisect_left(self.resumes, lo):bisect_right(self.resumes, hi)]
         if resumes:
-            return min(resumes, key=lambda at: abs(at - t)) + 0.02
-        if self.ordered:
-            i = bisect_left(self.starts, lo)
-            return self.starts[i] if i < len(self.starts) and self.starts[i] <= hi else t
-        return next((at for at in self.starts if lo <= at <= hi), t)
+            return min(hi, min(resumes, key=lambda at: abs(at - t)) + 0.02)
+        starts = self.sentence_starts[
+            bisect_left(self.sentence_starts, lo):bisect_right(self.sentence_starts, hi)]
+        if not starts:
+            starts = self.word_starts[
+                bisect_left(self.word_starts, lo):bisect_right(self.word_starts, hi)]
+        return min(starts, key=lambda at: abs(at - t), default=t)
 
     def end(self, t: float, lo: float, hi: float) -> float:
         if self.ordered:
@@ -327,40 +339,45 @@ class _Speech(CueIndex):
             window = [w for w in self.cues if lo <= w["end"] <= hi]
         if not window:
             return t
-        for word in reversed(window):
+        sentences, paused = [], []
+        for word in window:
             if (word["word"] or "").strip().strip("\"'“”‘’()[]").endswith(SENTENCE_END):
+                sentences.append(word)
                 at = word["end"]
                 i = bisect_left(self.pauses, at)
                 if any(abs(p - at) < 0.6 for p in self.pauses[max(0, i - 1):i + 1]):
-                    return min(hi, at + 0.25)
-        return min(hi, window[-1]["end"] + 0.25)
+                    paused.append(word)
+        at = min(paused or sentences or window,
+                 key=lambda w: (abs(w["end"] - t), w["end"]))["end"]
+        i = bisect_left(self.word_starts, at)
+        next_start = self.word_starts[i] if i < len(self.word_starts) else at + 0.25
+        return min(hi, at + 0.25, next_start)
 
 
 def snap_clip_boundaries(clips: list[dict], words: list[dict] | None,
-                         clip_min: int, clip_max: int) -> list[dict]:
-    """Snap every clip's start/end to natural speech boundaries.
+                         clip_min: int, clip_max: int, *,
+                         duration: float | None = None) -> list[dict]:
+    """Snap clips to nearby pauses, sentences, or words within length bounds.
 
-    Starts move forward to the first word after a pause (never mid-sentence);
-    ends move to a finished sentence (punctuation + pause) when one is nearby.
-    Length limits are respected by shrinking the search window. Wordless
-    videos (no transcript / music) pass through untouched.
+    Without duration, existing clips and transcript times bound the search.
     """
     if not words or not clips:
         return clips
     speech = _Speech(words)
+    source_end = duration if duration is not None else max(
+        max(speech.ends), max(clip["end"] for clip in clips))
+    minimum, maximum = min(clip_min, source_end), min(clip_max, source_end)
     out = []
     for clip in clips:
         start, end = clip["start"], clip["end"]
         lo = max(0.0, start - SNAP_SEARCH)
-        hi = start + SNAP_SEARCH
+        hi = min(start + SNAP_SEARCH, source_end - minimum)
         new_start = speech.start(start, lo, hi)
 
-        # end must keep the clip inside [clip_min, clip_max] and after start
-        end_lo = max(new_start + min(clip_min, 5.0), end - SNAP_SEARCH)
-        end_hi = end + SNAP_SEARCH
+        end_lo = max(new_start + minimum, end - SNAP_SEARCH)
+        end_hi = min(new_start + maximum, end + SNAP_SEARCH, source_end)
         new_end = speech.end(end, end_lo, end_hi)
-        if new_end - new_start < min(clip_min, 5.0):
-            # snapping would mangle the length — keep the original window
+        if not minimum <= new_end - new_start <= maximum:
             new_start, new_end = start, end
         out.append({**clip, "start": round(new_start, 2), "end": round(new_end, 2)})
     return out
@@ -614,7 +631,7 @@ def find_highlights(video_path: Path, n_clips: int = 0, clip_min: int = 15,
 
     if words:
         print(f"[subs] Snapping {len(clips)} clip boundary pairs to speech...")
-        clips = snap_clip_boundaries(clips, words, clip_min, clip_max)
+        clips = snap_clip_boundaries(clips, words, clip_min, clip_max, duration=duration)
 
     return clips
 

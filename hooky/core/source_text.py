@@ -165,10 +165,10 @@ def validate_caption_words(value: object, start: float, end: float, text: str) -
     return words
 
 
-def validate_caption_edits(value: object) -> list[dict]:
-    """Bound editor input before storing it in a worker request."""
-    if not isinstance(value, list) or len(value) > 200:
-        raise ValueError("Caption edits must be a list of at most 200 phrases.")
+def validate_caption_edits(value: object, *, max_phrases: int = 200) -> list[dict]:
+    """Validate caption contents against the caller's phrase limit."""
+    if not isinstance(value, list) or len(value) > max_phrases:
+        raise ValueError(f"Caption edits must be a list of at most {max_phrases} phrases.")
     edits, seen = [], set()
     for edit in value:
         if not isinstance(edit, dict):

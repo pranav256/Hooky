@@ -89,6 +89,77 @@ def test_snap_end_lands_on_sentence() -> None:
     assert 15.8 <= t <= 17.0, f"end should land on 'idea.' + 0.25, got {t}"
 
 
+@pytest.mark.parametrize("unordered", [False, True])
+@pytest.mark.parametrize("boundary, target, expected",
+                         [("start", 21.6, 20.0), ("end", 37.4, 40.0)])
+def test_snap_continuous_captions_use_nearest_sentence(
+        unordered, boundary, target, expected) -> None:
+    from hooky.core.highlights import _Speech
+
+    words = [{"start": float(i), "end": i + 0.8,
+              "word": f"w{i}" + ("." if i % 5 == 4 else "")}
+             for i in range(60)]
+    if unordered:
+        words = words[::2] + words[1::2]
+    speech = _Speech(words)
+
+    assert getattr(speech, boundary)(target, target - 6, target + 6) == expected
+
+
+@pytest.mark.parametrize("unordered", [False, True])
+@pytest.mark.parametrize("boundary, target, expected",
+                         [("start", 20.7, 21.0), ("end", 40.1, 40.0)])
+def test_snap_continuous_captions_without_punctuation_use_nearest_word(
+        unordered, boundary, target, expected) -> None:
+    from hooky.core.highlights import _Speech
+
+    words = [{"start": float(i), "end": i + 0.8, "word": f"w{i}"}
+             for i in range(60)]
+    if unordered:
+        words.reverse()
+    speech = _Speech(words)
+
+    assert getattr(speech, boundary)(target, target - 6, target + 6) == expected
+
+
+def test_snap_preserves_configured_duration_limits() -> None:
+    words = [{"start": float(i), "end": i + 0.8, "word": f"w{i}."}
+             for i in range(60)]
+    clips = [{"start": 20.0, "end": 35.0, "reason": "complete idea"}]
+
+    assert snap_clip_boundaries(clips, words, clip_min=15, clip_max=15) == clips
+
+
+@pytest.mark.parametrize("duration", [10.0, 60.0])
+@pytest.mark.parametrize("known_duration", [False, True])
+def test_snap_respects_source_duration(duration, known_duration) -> None:
+    words = [{"start": float(i), "end": i + 0.8, "word": f"w{i}."}
+             for i in range(int(duration))]
+    clips = [{"start": 0.0, "end": duration, "reason": "whole source"}]
+
+    kwargs = {"duration": duration} if known_duration else {}
+    result = snap_clip_boundaries(clips, words, clip_min=15, clip_max=60, **kwargs)
+
+    assert result == clips
+
+
+def test_snap_keeps_original_when_nearby_pause_breaks_minimum() -> None:
+    words = [{"start": 14.0, "end": 24.0, "word": "earlier."},
+             {"start": 25.0, "end": 36.0, "word": "next."}]
+    clips = [{"start": 20.0, "end": 35.0, "reason": "complete idea"}]
+
+    assert snap_clip_boundaries(clips, words, 15, 60, duration=60) == clips
+
+
+def test_snap_pause_start_stays_inside_search_window() -> None:
+    from hooky.core.highlights import _Speech
+
+    words = [{"start": 10.0, "end": 12.0, "word": "earlier."},
+             {"start": 14.0, "end": 16.0, "word": "next."}]
+
+    assert _Speech(words).start(13.0, 7.0, 14.0) == 14.0
+
+
 def test_snap_respects_length_limits() -> None:
     # a 20s window: snapping must never produce a 3s clip
     words = [{"start": float(i), "end": float(i) + 0.8, "word": f"w{i}."}

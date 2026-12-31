@@ -97,6 +97,8 @@ def build_parser(prog: str = "hooky") -> argparse.ArgumentParser:
                         help=f"Subtitle style: {', '.join(STYLES)}")
     parser.add_argument("--framing", choices=("auto", "center", "fit"), default="auto",
                         help="Smart vertical framing mode: auto, center (portrait crop), or fit (ambient blur)")
+    parser.add_argument("--edit-style", choices=("dynamic", "basic"), default="dynamic",
+                        help="Dynamic source callouts, motion and captions (default), or basic cuts")
     parser.add_argument("--sub-lang", default=SUB_LANG,
                         help="Force Whisper language, for example 'en'")
     parser.add_argument("--subtitle-source", choices=("auto", "source", "whisper"),
