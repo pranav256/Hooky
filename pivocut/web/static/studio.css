@@ -138,6 +138,9 @@ textarea:focus {
   display: block;
   background: url('/static/brand-wordmark.svg') center / contain no-repeat;
 }
+:root[data-theme="light"] .studio-logo {
+  background-image: url('/static/brand-wordmark-light.svg');
+}
 .studio-brand-label {
   font: italic 1.6rem Georgia, serif;
   letter-spacing: -.055em;

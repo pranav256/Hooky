@@ -486,7 +486,7 @@ def test_index_assets_are_served_locally():
     assert {"/static/favicon.svg", "/static/apple-touch-icon.png"} <= assets
     studio_css = fresh_client.get("/static/studio.css").text
     assets.update(re.findall(r"url\(['\"]?(/static/[^)'\"]+)", studio_css))
-    assert "/static/brand-wordmark.svg" in assets
+    assert {"/static/brand-wordmark.svg", "/static/brand-wordmark-light.svg"} <= assets
     for asset in assets:
         response = fresh_client.get(asset)
         assert response.status_code == 200, asset
