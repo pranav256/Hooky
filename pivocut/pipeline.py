@@ -166,7 +166,7 @@ class Pipeline:
             raise ValueError("QUEUE_MAX_PENDING must be a positive integer")
         transcript = source_transcript or load_caption_file(sidecar_caption_file(video))
         selection_signature = {
-            "version": 5, "source": revision, "transcript": digest(transcript),
+            "version": 6, "source": revision, "transcript": digest(transcript),
             "count": count, "min": minimum, "max": maximum, "context": context,
             "auto_mode": o.auto_mode, "auto_ceiling": AUTO_MAX_CLIPS,
             "candidates_per_chunk": AUTO_CANDIDATES_PER_CHUNK,

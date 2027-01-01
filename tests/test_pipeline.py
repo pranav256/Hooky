@@ -75,6 +75,40 @@ def test_semantic_boundaries_reach_renderer_unchanged(tmp_path, monkeypatch, sta
     assert [(clip["start"], clip["end"]) for clip in seen] == [(start, end)]
 
 
+def test_pipeline_refreshes_selections_from_previous_boundary_rules(tmp_path, monkeypatch):
+    from pivocut import pipeline as module
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    output = tmp_path / "output"
+    transcript = [{"start": 0, "end": 30, "text": "A complete sentence."}]
+    old = {"version": 5, "source": module.file_revision(source),
+           "transcript": module.digest(transcript), "count": 1, "min": 15, "max": 60,
+           "context": None, "auto_mode": "content", "auto_ceiling": module.AUTO_MAX_CLIPS,
+           "candidates_per_chunk": module.AUTO_CANDIDATES_PER_CHUNK,
+           "model": module.GEMINI_MODEL, "fallbacks": module.GEMINI_FALLBACK_MODELS}
+    module.save_checkpoint(output / ".checkpoints" / module.digest(old) / "highlights.json",
+                           old, [{"start": 10, "end": 30}])
+    monkeypatch.setattr(module, "get_duration", lambda path: 30.0)
+    pipeline = Pipeline(PipelineOptions(out=output, clips=1, min_len=15, max_len=60,
+        no_upload=True, no_captions=True, no_subs=True, edit_style="basic"))
+    selections, rendered = [], []
+    pipeline.state["find_highlights"] = lambda *args, **kwargs: (
+        selections.append(True) or [{"start": 0, "end": 30}])
+
+    def render(video, clips, output_dir, **kwargs):
+        rendered.extend(clips)
+        path = output_dir / "clip.mp4"
+        path.write_bytes(b"rendered")
+        return [{**clips[0], "path": path, "subtitled": False, "cover": None}]
+
+    pipeline.state["cut_all_clips"] = render
+    assert pipeline.run(source, source_transcript=transcript).complete
+    assert selections == [True]
+    assert [(clip["start"], clip["end"]) for clip in rendered] == [(0, 30)]
+    assert source.read_bytes() == b"source"
+
+
 def test_fitted_automatic_edit_uses_source_dimensions_without_inference(tmp_path, monkeypatch):
     source = tmp_path / "source.mp4"
     source.write_bytes(b"source")

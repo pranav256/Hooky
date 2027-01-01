@@ -50,7 +50,7 @@ AUTO_MAX_LEN = 75        # auto mode maximum clip length (s; <90 Reels cap)
 # --- boundary snapping --------------------------------------------------------
 SNAP_SEARCH = 6.0        # max seconds a boundary may slide to find a pause
 SNAP_MIN_GAP = 0.45      # silence (s) that counts as a full break (ends)
-SENTENCE_END = tuple(".!?…")   # word-final punctuation that ends a sentence
+SENTENCE_END = tuple(".!?…。！？؟।॥")   # word-final punctuation that ends a sentence
 
 
 def plan_auto_clips(duration: float) -> tuple[int, int, int]:
@@ -382,12 +382,8 @@ def snap_clip_boundaries(clips: list[dict], words: list[dict] | None,
     return out
 
 
-def _transcript_chunks(transcript: list[dict],
-                       max_chars: int = GEMINI_SELECTION_CHUNK_CHARS) -> list[list[dict]]:
-    """Contiguous text windows with overlap; never sparsely discard the speech."""
-    chunks: list[list[dict]] = []
-    current: list[dict] = []
-    used = 0
+def _transcript_cues(transcript: list[dict]) -> list[dict]:
+    cues = []
     for cue in sorted(transcript, key=lambda item: float(item.get("start", 0))):
         try:
             start, end = float(cue["start"]), float(cue["end"])
@@ -396,6 +392,18 @@ def _transcript_chunks(transcript: list[dict],
             continue
         if not text or not math.isfinite(start + end) or end <= start:
             continue
+        cues.append({"start": start, "end": end, "text": text})
+    return cues
+
+
+def _transcript_chunks(transcript: list[dict],
+                       max_chars: int = GEMINI_SELECTION_CHUNK_CHARS) -> list[list[dict]]:
+    """Contiguous text windows with overlap; never sparsely discard the speech."""
+    chunks: list[list[dict]] = []
+    current: list[dict] = []
+    used = 0
+    for cue in _transcript_cues(transcript):
+        start, end, text = cue["start"], cue["end"], cue["text"]
         # Even a badly formed hour-long cue must fit in a bounded request.
         for offset in range(0, len(text), max_chars // 2):
             part = {"start": start, "end": end, "text": text[offset:offset + max_chars // 2]}
@@ -457,6 +465,14 @@ def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
     """Read every caption chunk, rank candidates globally, check nearby frames."""
     from .gemini import make_image_part
     chunks = _transcript_chunks(transcript)
+    cues = _transcript_cues(transcript)
+    cue_index = CueIndex(cues)
+    sentence_ends, incomplete_ends = set(), set()
+    for cue in cues:
+        complete = (re.sub(r"(?:\s*\[[^][]*\])+\s*$", "", cue["text"])
+                    .rstrip(" \"'“”‘’()[]{}」』»").endswith(SENTENCE_END))
+        (sentence_ends if complete else incomplete_ends).add(cue["end"])
+    # shortcut: unpunctuated captions retain cue-only bounds until stronger timing evidence is available.
     candidates: list[dict] = []
     per_chunk = (AUTO_CANDIDATES_PER_CHUNK if content_auto else
                  min(5, max(2, math.ceil(n_clips / max(1, len(chunks))) + 1)))
@@ -480,19 +496,31 @@ def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
             + _build_context_block(context) + _transcript_excerpt(chunk))
         parsed = _parse_clips(json.dumps(_ask_json(prompt, cache_dir)), duration,
                               clip_min, clip_max, strict=True)
-        cue_index = CueIndex(chunk)
         for clip in parsed:
             start, end = clip["start"], clip["end"]
+            if not chunk[0]["start"] <= start < end <= min(duration, chunk[-1]["end"]):
+                continue
             while True:
                 selected = cue_index.overlapping(start, end)
                 if not selected:
                     break
                 bounds = (min(cue["start"] for cue in selected),
                           max(cue["end"] for cue in selected))
+                if sentence_ends:
+                    previous = bisect_left(cue_index.starts, bounds[0]) - 1
+                    following = bisect_left(cue_index.starts, bounds[1])
+                    if previous >= 0 and (cues[previous]["end"] not in sentence_ends
+                                          or cues[previous]["end"] in incomplete_ends):
+                        bounds = (cues[previous]["start"], bounds[1])
+                    if (bounds[1] not in sentence_ends or bounds[1] in incomplete_ends) and following < len(cues):
+                        bounds = (bounds[0], cues[following]["end"])
                 if bounds == (start, end):
                     break
                 start, end = bounds
-            if (selected and chunk[0]["start"] <= start < end <= min(duration, chunk[-1]["end"])
+                if end - start > min(clip_max, duration) + 1e-9:
+                    break
+            if (selected and 0 <= start < end <= duration
+                    and (not sentence_ends or (end in sentence_ends and end not in incomplete_ends))
                     and min(clip_min, duration) - 1e-9 <= end - start <= min(clip_max, duration) + 1e-9):
                 candidates.append({**clip, "start": start, "end": end})
     unique = {(c["start"], c["end"]): c for c in candidates}

@@ -12,7 +12,8 @@ def test_number_only_options_force_numeric_label_and_no_subtitles():
     assert options.labels is True
 
 
-def test_number_only_pipeline_uses_gemini_and_skips_whisper(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cached_version", [None, 3])
+def test_number_only_pipeline_uses_gemini_and_skips_whisper(tmp_path, monkeypatch, cached_version):
     from pivocut.parts import pipeline as module
 
     source = tmp_path / "cartoon.mp4"
@@ -21,6 +22,12 @@ def test_number_only_pipeline_uses_gemini_and_skips_whisper(tmp_path, monkeypatc
     monkeypatch.setattr(module, "get_duration", lambda path: 125.0)
     pipeline = module.PartsPipeline(
         PartsOptions(mode="number-only", out=output, target_seconds=60))
+    if cached_version is not None:
+        signature = {"version": cached_version, "source": module.file_revision(source),
+                     "transcript": module.digest([]), "target_seconds": 60,
+                     "focus": "funny, surprising, absurd, reaction, visual gag, or punchline moments"}
+        module.save_checkpoint(output / ".checkpoints" / module.digest(signature) / "highlights.json",
+                               signature, [{"start": 60, "end": 120}])
 
     def must_not_run(*args, **kwargs):
         pytest.fail("number-only mode must not use story transcription")

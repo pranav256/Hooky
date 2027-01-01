@@ -139,7 +139,7 @@ class PartsPipeline:
             else "visual/audio evidence + Gemini funny-moment selection"
         cache = directory / ".checkpoints"
         selection_signature = {
-            "version": 3,
+            "version": 4,
             "source": file_revision(video),
             "transcript": digest(transcript),
             "target_seconds": options.target_seconds,

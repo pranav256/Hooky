@@ -118,3 +118,180 @@ def test_final_review_can_reject_a_missing_question_or_payoff(monkeypatch, tmp_p
     with pytest.raises(ValueError, match="rejected all"):
         highlights._semantic_highlights(cues, tmp_path / "video.mp4", 60,
                                        1, 15, 60, None, None)
+
+
+@pytest.mark.parametrize("cues,start,end,expected", [
+    ([{"start": 2705.04, "end": 2706.71, "text": "The earlier thought is complete."},
+      {"start": 2706.72, "end": 2708.39, "text": "A complete thought. Then a sentence about"},
+      {"start": 2708.4, "end": 2709.75, "text": "the next topic, yes? Its explanation contains"},
+      {"start": 2709.76, "end": 2712.39, "text": "a complete clause. Why"},
+      {"start": 2712.4, "end": 2768.87, "text": "does that happen? The explanation is complete. [pause]"}],
+     2712.4, 2768.87, None),
+    ([{"start": 459.755, "end": 462.025, "text": "The preceding explanation finishes here."},
+      {"start": 462.035, "end": 465.345, "text": "That is settled. The remaining question concerns"},
+      {"start": 465.355, "end": 517.327, "text": "a different example. The explanation finishes here."}],
+     465.355, 517.327, (462.035, 517.327)),
+    ([{"start": 916.399, "end": 917.91, "text": "An earlier example. That explanation is complete."},
+      {"start": 917.92, "end": 918.949, "text": "Then the team [pause] assembled a useful"},
+      {"start": 918.959, "end": 922.389, "text": "demonstration. Inside it, the presenter explains the"},
+      {"start": 922.399, "end": 925.59, "text": "observations showing how the"},
+      {"start": 925.6, "end": 983.67, "text": "system operates over time. A further"},
+      {"start": 983.68, "end": 986.15, "text": "conclusion finishes the explanation."}],
+     925.6, 983.67, None),
+    ([{"start": 3965.599, "end": 3967.75, "text": "The previous topic ends with a complete thought."},
+      {"start": 3967.76, "end": 3970.47, "text": "The next example begins with an unfinished"},
+      {"start": 3970.48, "end": 3972.47, "text": "clause about design or engineering. It continues through"},
+      {"start": 3972.48, "end": 3974.15, "text": "another example. The explanation then turns toward"},
+      {"start": 3974.16, "end": 3977.19, "text": "a later topic. Several reviewers then"},
+      {"start": 3977.2, "end": 4026.23, "text": "respond. The remaining explanation concludes here."}],
+     3977.2, 4026.23, (3967.76, 4026.23)),
+], ids=["microwave-opening", "combined-episodes-opening", "galileo-both-edges", "spacetime-subject"])
+def test_approved_source_boundary_regressions(monkeypatch, tmp_path, cues, start, end, expected):
+    """Saved timestamps and punctuation patterns with invented dialogue."""
+    responses = iter([[{"start": start, "end": end}], [0],
+                      [{"index": 0, "usable": True, "framing": "fit"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    if expected is None:
+        with pytest.raises(ValueError, match="No complete moments"):
+            highlights._semantic_highlights(cues, tmp_path / "video.mp4", 7581,
+                                            1, 15, 60, None, None)
+    else:
+        result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 7581,
+                                                1, 15, 60, None, None)
+        assert [(clip["start"], clip["end"]) for clip in result] == [expected]
+
+
+@pytest.mark.parametrize("text", [
+    "Dr. Smith's explanation.", "Here's the reason…", "“A full explanation.”",
+    "これは理由です。", "هذا هو السبب؟", "यह कारण है।",
+    "A full explanation. [music] [applause]",
+])
+def test_complete_sentence_boundaries_remain_unchanged(monkeypatch, tmp_path, text):
+    cues = [{"start": 0, "end": 1, "text": "Before."},
+            {"start": 1, "end": 21, "text": text},
+            {"start": 21, "end": 25, "text": "After."}]
+    responses = iter([[{"start": 1, "end": 21}], [0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 30,
+                                            1, 15, 60, None, None)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(1, 21)]
+
+
+@pytest.mark.parametrize("ending", [".", "。", "؟", "।"])
+def test_sentence_shared_with_next_cue_is_completed(monkeypatch, tmp_path, ending):
+    cues = [{"start": 0, "end": 2, "text": "Before" + ending},
+            {"start": 2, "end": 20, "text": "An explanation" + ending + " The next sentence"},
+            {"start": 20, "end": 25, "text": "finishes here" + ending},
+            {"start": 25, "end": 30, "text": "After" + ending}]
+    responses = iter([[{"start": 2, "end": 20}], [0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 30,
+                                            1, 15, 60, None, None)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(2, 25)]
+
+
+def test_unpunctuated_captions_retain_cue_level_selection(monkeypatch, tmp_path):
+    cues = [{"start": 0, "end": 1, "text": "earlier speech"},
+            {"start": 1, "end": 21, "text": "an unpunctuated thought"},
+            {"start": 21, "end": 25, "text": "later speech"}]
+    responses = iter([[{"start": 1, "end": 21}], [0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 30,
+                                            1, 15, 60, None, None)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(1, 21)]
+
+
+@pytest.mark.parametrize("after", [[], [{"start": 20, "end": 31, "text": "the ending."}]])
+def test_unfinished_sentence_is_not_completed_beyond_source(monkeypatch, tmp_path, after):
+    cues = [{"start": 0, "end": 1, "text": "Before."},
+            {"start": 1, "end": 20, "text": "An explanation missing"}, *after]
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: [
+        {"start": 1, "end": 20}])
+    with pytest.raises(ValueError, match="No complete moments"):
+        highlights._semantic_highlights(cues, tmp_path / "video.mp4", 25,
+                                        1, 15, 60, None, None)
+
+
+def test_failed_section_does_not_return_a_partial_selection(monkeypatch, tmp_path):
+    cues = [{"start": 0, "end": 20, "text": "First complete thought."},
+            {"start": 20, "end": 40, "text": "Second complete thought."}]
+    monkeypatch.setattr(highlights, "_transcript_chunks", lambda transcript: [[cues[0]], [cues[1]]])
+    calls = []
+
+    def ask(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            return [{"start": 0, "end": 20}]
+        raise RuntimeError("section unavailable")
+
+    monkeypatch.setattr(highlights, "_ask_json", ask)
+    with pytest.raises(RuntimeError, match="section unavailable"):
+        highlights._semantic_highlights(cues, tmp_path / "video.mp4", 40,
+                                        1, 15, 60, None, None)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("transcript", [None, []])
+def test_silent_visual_selection_keeps_its_existing_path(monkeypatch, tmp_path, transcript):
+    from pivocut.core import gemini
+
+    monkeypatch.setattr(highlights, "get_duration", lambda path: 30)
+    monkeypatch.setattr(highlights, "_extract_frames", lambda *args: [])
+    monkeypatch.setattr(highlights, "_extract_audio_energy", lambda *args: [0.0])
+    monkeypatch.setattr(gemini, "generate", lambda *args, **kwargs: '[{"start": 5, "end": 25}]')
+    result = highlights.find_highlights(tmp_path / "silent.mp4", n_clips=1, transcript=transcript)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(5, 25)]
+
+
+def test_overlapping_cues_with_shared_end_must_all_finish(monkeypatch, tmp_path):
+    cues = [{"start": 0, "end": 1, "text": "Before."},
+            {"start": 1, "end": 20, "text": "An unfinished"},
+            {"start": 2, "end": 20, "text": "A completed aside."},
+            {"start": 20, "end": 25, "text": "thought."}]
+    responses = iter([[{"start": 1, "end": 20}], [0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 30,
+                                            1, 15, 60, None, None)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(1, 25)]
+
+
+def test_sentence_completion_crosses_transcript_chunks(monkeypatch, tmp_path):
+    cues = [{"start": 0, "end": 1, "text": "Before."},
+            {"start": 1, "end": 20, "text": "An unfinished"},
+            {"start": 20, "end": 25, "text": "thought."}]
+    monkeypatch.setattr(highlights, "_transcript_chunks", lambda transcript: [cues[:2], cues[2:]])
+    responses = iter([[{"start": 1, "end": 20}], [], [0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 30,
+                                            1, 15, 60, None, None)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(1, 25)]
+
+
+def test_chunk_fragments_keep_the_original_cue_sentence_end(monkeypatch, tmp_path):
+    cues = [{"start": 0, "end": 1, "text": "Before."},
+            {"start": 1, "end": 21, "text": "A long explanation " * 250 + "ends here."}]
+    chunks = highlights._transcript_chunks(cues, max_chars=4000)
+    assert len(chunks) > 1
+    monkeypatch.setattr(highlights, "_transcript_chunks", lambda transcript: chunks)
+    responses = iter([[{"start": 1, "end": 21}] for _ in chunks] + [[0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    result = highlights._semantic_highlights(cues, tmp_path / "video.mp4", 30,
+                                            1, 15, 60, None, None)
+    assert [(clip["start"], clip["end"]) for clip in result] == [(1, 21)]
+
+
+@pytest.mark.parametrize("ending", ["。", "؟", "।"])
+def test_multilingual_punctuation_guides_fallback_boundaries(ending):
+    words = [{"start": 0, "end": 1, "word": "before" + ending},
+             {"start": 1, "end": 2, "word": "first"},
+             {"start": 2, "end": 3, "word": "thought" + ending},
+             {"start": 3, "end": 4, "word": "next"}]
+    speech = highlights._Speech(words)
+    assert speech.start(1.8, 0.5, 2.5) == 1
+    assert speech.end(2.2, 1.5, 3.5) == 3
