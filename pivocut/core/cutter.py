@@ -364,7 +364,7 @@ def cut_all_clips(video_path: Path, clips: list[dict], output_dir: Path | None =
                     paths[key] = Path(sources[key])
         identity = clip.get("clip_id") or clip_id(source_id(video_path), start, end)
         signature = {
-            "version": 3, **source_signature,
+            "version": 4, **source_signature,
             "start": round(start, 3), "end": round(end, 3),
             "framing": clip.get("framing", "center"),
             "sub_style": STYLES[sub_style],

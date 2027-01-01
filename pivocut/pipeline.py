@@ -173,8 +173,11 @@ class Pipeline:
             "model": GEMINI_MODEL, "fallbacks": GEMINI_FALLBACK_MODELS,
         }
         cache_dir = out_dir / ".checkpoints" / digest(selection_signature)
+        # Text and ranking remain reusable when only the analysis copy changes.
+        checkpoint_signature = ({**selection_signature, "analysis": file_revision(analysis_path)}
+                                if analysis_path is not None else selection_signature)
         with profile.stage("selection"):
-            clips = load_checkpoint(cache_dir / "highlights.json", selection_signature)
+            clips = load_checkpoint(cache_dir / "highlights.json", checkpoint_signature)
             if not isinstance(clips, list) or not clips:
                 clips = self.state["find_highlights"](
                     video, n_clips=count, clip_min=minimum, clip_max=maximum,
@@ -183,7 +186,7 @@ class Pipeline:
                 if not clips:
                     raise RuntimeError("No highlights selected; source remains unprocessed")
                 clips = clips[:count or AUTO_MAX_CLIPS]
-                save_checkpoint(cache_dir / "highlights.json", selection_signature, clips)
+                save_checkpoint(cache_dir / "highlights.json", checkpoint_signature, clips)
             else:
                 profile.count("selection_cache_hits")
                 print("[resume] Reusing selected highlights")

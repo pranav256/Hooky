@@ -51,6 +51,57 @@ def test_completed_clip_is_reused_when_source_and_window_match(tmp_path: Path,
     assert calls[0].parent == out
 
 
+@pytest.mark.parametrize("custom_cues", [False, True])
+def test_subtitle_formatter_changes_create_new_render_and_preserve_old_export(
+        tmp_path, monkeypatch, custom_cues):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    subtitle = ["old rendered subtitles"]
+    rendered = []
+
+    def render(video, start, end, output, **kwargs):
+        rendered.append(output)
+        output.write_bytes(kwargs["ass_path"].read_bytes())
+        return output
+
+    monkeypatch.setattr(cutter, "build_ass", lambda *args, **kwargs: subtitle[0])
+    monkeypatch.setattr(cutter, "build_phrase_ass", lambda *args, **kwargs: subtitle[0])
+    monkeypatch.setattr(cutter, "cut_clip", render)
+    monkeypatch.setattr(cutter, "has_audio", lambda path: False)
+    monkeypatch.setattr(cutter, "_valid_render", lambda *args, **kwargs: True)
+    clip = {"start": 1, "end": 5}
+    if custom_cues:
+        clip["edit"] = {"cues": [{"start": 1, "end": 2, "text": "tax-advantaged"}]}
+    options = {"words": [{"start": 1, "end": 2, "word": "tax-advantaged"}],
+               "output_dir": tmp_path / "out", "make_covers": False}
+    first = cutter.cut_all_clips(source, [clip], **options)[0]["path"]
+    cutter.cut_all_clips(source, [clip], **options)
+    assert len(rendered) == 1
+
+    import json
+
+    state_path = options["output_dir"] / "render_state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    legacy_signature = state[first.stem]["signature"]
+    legacy_signature["version"] = 3
+    legacy_stem = first.stem.rsplit("_", 1)[0] + "_" + cutter.digest(legacy_signature)[:8]
+    legacy_path = first.with_stem(legacy_stem)
+    if legacy_path != first:
+        first.rename(legacy_path)
+        first.with_suffix(".ass").rename(legacy_path.with_suffix(".ass"))
+    first = legacy_path
+    state_path.write_text(json.dumps({legacy_stem: {"signature": legacy_signature}}), encoding="utf-8")
+
+    subtitle[0] = "corrected rendered subtitles"
+    second = cutter.cut_all_clips(source, [clip], **options)[0]["path"]
+    assert len(rendered) == 2 and first != second
+    assert first.read_bytes() == b"old rendered subtitles"
+    assert first.with_suffix(".ass").read_text(encoding="utf-8") == "old rendered subtitles"
+    assert second.read_bytes() == b"corrected rendered subtitles"
+    cutter.cut_all_clips(source, [clip], **options)
+    assert len(rendered) == 2
+
+
 def test_renderer_limits_subtitle_work_and_uses_small_fit_background(
         tmp_path: Path, monkeypatch) -> None:
     source = tmp_path / "source.mp4"

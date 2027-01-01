@@ -109,12 +109,37 @@ def test_phrase_captions_keep_literal_backslashes_and_real_line_breaks() -> None
     assert content == "one＼Ntwo three＼nfour five＼hsix" + r"\Nlast"
 
 
+def test_phrase_captions_keep_compounds_at_natural_wrap_points() -> None:
+    for emphasis in ("", "tax-advantaged"):
+        ass = build_phrase_ass(
+            [{"start": 0, "end": 1, "text": "tax-advantaged investments"}],
+            0, 1, "clean", {"font_size": 58, "emphasis_words": emphasis})
+        assert "tax-advantaged" in dialogue(ass)[0]
+
+
+def test_overlay_text_keeps_compounds_at_natural_wrap_points() -> None:
+    from pivocut.core.subtitles import build_overlay_ass
+
+    ass = build_overlay_ass([{"kind": "text", "text": "tax-advantaged",
+                              "start": 0, "end": 1, "size": 72}], 1)
+    assert "tax-advantaged" in dialogue(ass)[0]
+
+
 def test_phrase_captions_wrap_unbroken_tokens_without_losing_text() -> None:
     ass = build_phrase_ass([{"start": 0, "end": 1, "text": "W" * 120}],
                            0, 1, "clean", {"font_size": 60})
     content = dialogue(ass)[0].split(",", 9)[9]
     assert r"\N" in content
     assert content.replace(r"\N", "") == "W" * 120
+
+
+def test_phrase_captions_wrap_oversized_compound_parts_without_losing_text() -> None:
+    text = "W" * 60 + "-" + "W" * 60
+    ass = build_phrase_ass([{"start": 0, "end": 1, "text": text}],
+                           0, 1, "clean", {"font_size": 60})
+    content = dialogue(ass)[0].split(",", 9)[9]
+    assert r"\N" in content
+    assert content.replace(r"\N", "") == text
 
 
 def test_phrase_captions_fit_explicit_lines_without_losing_text() -> None:

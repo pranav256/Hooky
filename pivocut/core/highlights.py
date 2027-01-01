@@ -503,6 +503,8 @@ def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
             break
     if not chosen:
         raise ValueError("No valid candidate indices selected")
+    review_cache = (cache_dir / "visual_reviews" / digest(file_revision(source))
+                    if cache_dir else None)
     approved = []
     for batch_start in range(0, len(chosen), 6):
         batch = chosen[batch_start:batch_start + 6]
@@ -520,8 +522,8 @@ def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
 
             def make_review_parts():
                 parts = []
-                frame_dir = (cache_dir / "review_frames" / digest(batch)
-                             if cache_dir else Path(tmp))
+                frame_dir = (review_cache / "frames" / digest(batch)
+                             if review_cache else Path(tmp))
                 frame_dir.mkdir(parents=True, exist_ok=True)
                 for index, clip in enumerate(batch):
                     for frame_no, fraction in enumerate((0.25, 0.75)):
@@ -537,7 +539,7 @@ def _semantic_highlights(transcript: list[dict], source: Path, duration: float,
                         parts.append(make_image_part(frame.read_bytes()))
                 return parts
 
-            response = _ask_json(review_prompt, cache_dir,
+            response = _ask_json(review_prompt, review_cache,
                                  parts_factory=make_review_parts)
             decisions = {d.get("index"): d for d in response if isinstance(d, dict)}
             if any(not isinstance(decisions.get(i, {}).get("usable"), bool)

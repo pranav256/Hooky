@@ -501,8 +501,12 @@ def _phrase_text(text: str, max_chars: int) -> str:
     escaped = []
     for line in lines:
         words = line.replace("\\", "＼").replace("{", "(").replace("}", ")").replace("\t", "    ").split(" ")
+        # Libass can wrap at hyphens without splitting the adjoining word parts.
         escaped.append(" ".join(
-            r"\N".join(word[index:index + max_chars] for index in range(0, len(word), max_chars))
+            "".join(
+                r"\N".join(part[index:index + max_chars] for index in range(0, len(part), max_chars))
+                for part in re.split(r"(?<=-)", word)
+            )
             for word in words
         ))
     return r"\N".join(escaped)

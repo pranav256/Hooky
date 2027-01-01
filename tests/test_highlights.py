@@ -195,3 +195,58 @@ def test_visual_analysis_frames_are_reused_for_retries(tmp_path, monkeypatch):
 
     assert first == second
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("analysis_twin", [False, True])
+def test_visual_review_refreshes_changed_media_and_reuses_unchanged_evidence(
+        tmp_path, monkeypatch, analysis_twin):
+    from pivocut.core import highlights, gemini
+
+    master = tmp_path / "video.mp4"
+    master.write_bytes(b"first-media")
+    analysis = tmp_path / "analysis.mp4" if analysis_twin else None
+    if analysis is not None:
+        analysis.write_bytes(b"first-media")
+    source = analysis or master
+    calls = []
+    frames = []
+
+    def fake_ffmpeg(command, **kwargs):
+        content = Path(command[command.index("-i") + 1]).read_bytes()
+        frames.append(content)
+        Path(command[-1]).write_bytes(content)
+
+    def generate(prompt, *, parts=None, **kwargs):
+        if prompt.startswith("Select self-contained"):
+            calls.append("selection")
+            return '[{"start": 0, "end": 20, "reason": "complete idea"}]'
+        if prompt.startswith("Rank the best"):
+            calls.append("ranking")
+            return "[0]"
+        calls.append("visual")
+        assert len(parts) == 2
+        framing = "center" if parts[0] == b"first-media" else "fit"
+        return '[{"index": 0, "usable": true, "framing": "' + framing + '"}]'
+
+    monkeypatch.setattr(highlights, "get_duration", lambda path: 40.0)
+    monkeypatch.setattr(highlights.subprocess, "run", fake_ffmpeg)
+    monkeypatch.setattr(gemini, "make_image_part", lambda value: value)
+    monkeypatch.setattr(gemini, "generate", generate)
+    options = {"n_clips": 1, "clip_min": 15, "clip_max": 30,
+               "transcript": [{"start": 0, "end": 40, "text": "A complete idea."}],
+               "analysis_path": analysis, "cache_dir": tmp_path / "cache"}
+
+    first = highlights.find_highlights(master, **options)
+    assert first[0]["framing"] == "center"
+    assert highlights.find_highlights(master, **options) == first
+    assert calls == ["selection", "ranking", "visual"]
+    assert frames == [b"first-media", b"first-media"]
+
+    changed_media = b"second-media-with-different-framing"
+    source.write_bytes(changed_media)
+    refreshed = highlights.find_highlights(master, **options)
+    assert refreshed[0]["framing"] == "fit"
+    assert calls == ["selection", "ranking", "visual", "visual"]
+    assert frames == [b"first-media", b"first-media", changed_media, changed_media]
+    assert highlights.find_highlights(master, **options) == refreshed
+    assert len(calls) == 4 and len(frames) == 4

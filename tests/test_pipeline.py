@@ -205,3 +205,62 @@ def test_full_selection_resumes_across_queue_batches_and_deleted_posted_files(tm
     assert third.complete and len(third.manifest["clips"]) == 5
     assert selections == [0] and rendered == [0, 30, 60, 90, 120]
 
+
+@pytest.mark.parametrize("analysis_twin", [False, True])
+def test_run_refreshes_visual_selection_after_media_changes(
+        tmp_path, monkeypatch, analysis_twin):
+    from pivocut.core import highlights, gemini
+
+    master = tmp_path / "master.mp4"
+    master.write_bytes(b"first-media")
+    analysis = tmp_path / "analysis.mp4" if analysis_twin else None
+    if analysis is not None:
+        analysis.write_bytes(b"first-media")
+    source = analysis or master
+    calls, frames = [], []
+
+    def fake_ffmpeg(command, **kwargs):
+        content = Path(command[command.index("-i") + 1]).read_bytes()
+        frames.append(content)
+        Path(command[-1]).write_bytes(content)
+
+    def generate(prompt, *, parts=None, **kwargs):
+        if prompt.startswith("Select self-contained"):
+            calls.append("selection")
+            return json.dumps([{"start": 0, "end": 20, "reason": "complete idea"}])
+        if prompt.startswith("Rank the best"):
+            calls.append("ranking")
+            return "[0]"
+        calls.append("visual")
+        assert len(parts) == 2
+        return json.dumps([{"index": 0, "usable": True,
+                            "framing": "center" if parts[0] == b"first-media" else "fit"}])
+
+    monkeypatch.setattr("pivocut.pipeline.get_duration", lambda path: 40.0)
+    monkeypatch.setattr(highlights, "get_duration", lambda path: 40.0)
+    monkeypatch.setattr(highlights.subprocess, "run", fake_ffmpeg)
+    monkeypatch.setattr(gemini, "make_image_part", lambda value: value)
+    monkeypatch.setattr(gemini, "generate", generate)
+    pipeline = Pipeline(PipelineOptions(out=tmp_path / "output", dry_run=True,
+                                        no_upload=True, clips=1, min_len=15, max_len=30))
+    options = {"analysis_path": analysis, "source_transcript": [
+        {"start": 0, "end": 40, "text": "A complete idea."}]}
+
+    first = pipeline.run(master, **options).clips
+    assert first[0]["framing"] == "center"
+    assert pipeline.run(master, **options).clips == first
+    assert calls == ["selection", "ranking", "visual"]
+    assert frames == [b"first-media", b"first-media"]
+
+    changed_media = b"second-media-with-different-framing"
+    source.write_bytes(changed_media)
+    refreshed = pipeline.run(master, **options).clips
+    assert refreshed[0]["framing"] == "fit"
+    expected_calls = calls[:3] + (["visual"] if analysis_twin else calls[:3])
+    assert calls == expected_calls
+    assert frames == [b"first-media", b"first-media", changed_media, changed_media]
+    assert pipeline.run(master, **options).clips == refreshed
+    assert calls == expected_calls and len(frames) == 4
+    if analysis_twin:
+        assert master.read_bytes() == b"first-media"
+
