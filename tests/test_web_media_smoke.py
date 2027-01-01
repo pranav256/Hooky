@@ -299,6 +299,7 @@ def test_real_selective_render_fractional_timing_and_captions(tmp_path, monkeypa
     ], check=True, capture_output=True, text=True, timeout=15).stdout)
     video = next(stream for stream in probe["streams"] if stream["codec_type"] == "video")
     assert (video["width"], video["height"]) == (1080, 1920)
+    assert video["sample_aspect_ratio"] == "1:1"
     assert abs(float(video["duration"]) - 1.4) <= 1 / 30 + 0.005
     # Before 0.5s the source is red. The requested 0.75s start must encode blue.
     rgb = subprocess.run([

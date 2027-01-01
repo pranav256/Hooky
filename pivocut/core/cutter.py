@@ -180,6 +180,7 @@ def cut_clip(video_path: Path, start: float, end: float, out_path: Path,
         vf = "setpts=PTS-STARTPTS," + vf + _primary_video_filters(fx, duration, draft, motion_keys)
     elif draft:
         vf += ",scale=360:640"
+    vf += ",setsar=1"
     if ass_path is not None:
         vf += f",{_subtitles_filter(ass_path)}"
     if label:
