@@ -166,7 +166,7 @@ class Pipeline:
             raise ValueError("QUEUE_MAX_PENDING must be a positive integer")
         transcript = source_transcript or load_caption_file(sidecar_caption_file(video))
         selection_signature = {
-            "version": 4, "source": revision, "transcript": digest(transcript),
+            "version": 5, "source": revision, "transcript": digest(transcript),
             "count": count, "min": minimum, "max": maximum, "context": context,
             "auto_mode": o.auto_mode, "auto_ceiling": AUTO_MAX_CLIPS,
             "candidates_per_chunk": AUTO_CANDIDATES_PER_CHUNK,
@@ -205,15 +205,16 @@ class Pipeline:
             words = self.subtitle_words(
                 analysis_path or video, clips, transcript,
                 cache_path=cache_dir / "selected.words.json", duration=duration)
-        if words:
+        if words and not transcript:
             clips = snap_clip_boundaries(clips, words, minimum, maximum, duration=duration)
         # Enforce source bounds, durations and non-overlap after speech snapping.
         bounded = []
         for c in clips:
             start, end = max(0.0, c["start"]), min(duration, c["end"])
             start = max(start, bounded[-1]["end"] if bounded else 0)
-            end = min(end, start + maximum)
-            if end - start < min(minimum, duration):
+            if end - start > maximum + 1e-9:
+                end = start + maximum
+            if end - start < min(minimum, duration) - 1e-9:
                 continue
             bounded.append({**c, "start": start, "end": end,
                             "clip_id": clip_id(ident, start, end)})

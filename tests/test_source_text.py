@@ -59,7 +59,7 @@ def test_highlight_prompt_uses_timestamped_transcript() -> None:
                      "text": "The surprising answer is hidden here."}],
     )
     assert "Timestamped source captions" in prompt
-    assert "0:12-0:15" in prompt
+    assert "[12.000-15.000]" in prompt
     assert "surprising answer" in prompt
 
 

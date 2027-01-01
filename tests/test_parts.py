@@ -110,6 +110,32 @@ def test_parts_export_is_independent_of_queue_and_preserves_source(tmp_path, mon
     assert len(preview["parts"]) == 2 and not calls
 
 
+def test_parts_refreshes_story_selected_with_old_timestamp_prompt(tmp_path, monkeypatch):
+    from pivocut.parts import pipeline as module
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    output = tmp_path / "parts"
+    transcript = [{"start": 0, "end": 40, "text": "The complete source story."}]
+    old = {"version": 1, "source": module.file_revision(source),
+           "transcript": module.digest(transcript), "context": None,
+           "model": module.GEMINI_MODEL, "fallbacks": module.GEMINI_FALLBACK_MODELS}
+    module.save_checkpoint(output / ".checkpoints" / module.digest(old) / "story.json",
+                           old, [{"start": 20, "end": 40}])
+    monkeypatch.setattr(module, "get_duration", lambda path: 40)
+    pipeline = module.PartsPipeline(PartsOptions(out=output, no_subs=True, dry_run=True))
+    calls = []
+
+    def select(*args, **kwargs):
+        calls.append(True)
+        return [{"start": 0, "end": 20}]
+
+    pipeline.state["select_story"] = select
+    result = pipeline.run(source, source_transcript=transcript)
+    assert calls == [True]
+    assert [(clip["start"], clip["end"]) for clip in result["story_segments"]] == [(0, 20)]
+
+
 def test_fragment_resume_after_interruption_does_not_reencode_completed_fragments(tmp_path, monkeypatch):
     from pivocut.parts import renderer
 

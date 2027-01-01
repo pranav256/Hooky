@@ -58,7 +58,7 @@ class PartsPipeline:
                 transcript, original_words = self.state["transcribe_source"](
                     video, duration, cache / "speech", language=options.sub_lang)
                 evidence = "Whisper transcript"
-        signature = {"version": 1, "source": file_revision(video), "transcript": digest(transcript),
+        signature = {"version": 2, "source": file_revision(video), "transcript": digest(transcript),
                      "context": context, "model": GEMINI_MODEL, "fallbacks": GEMINI_FALLBACK_MODELS}
         selection_cache = cache / digest(signature)
         with profile.stage("story_selection"):
@@ -139,7 +139,7 @@ class PartsPipeline:
             else "visual/audio evidence + Gemini funny-moment selection"
         cache = directory / ".checkpoints"
         selection_signature = {
-            "version": 2,
+            "version": 3,
             "source": file_revision(video),
             "transcript": digest(transcript),
             "target_seconds": options.target_seconds,

@@ -304,7 +304,7 @@ def extract_ranked_scenes(
     return _bound_hooks(ranked, duration or max(cue["end"] for cue in cues))
 
 
-def _bound_hooks(hooks: list[dict], duration: float) -> list[dict]:
+def _bound_hooks(hooks: list[dict], duration: float, *, duration_range: tuple[float, float] = (0, 90)) -> list[dict]:
     bounded = []
     for hook in hooks:
         start, end = hook["start"], hook["end"]
@@ -313,6 +313,8 @@ def _bound_hooks(hooks: list[dict], duration: float) -> list[dict]:
         start = round(max(0.0, start), 2)
         end = round(min(duration, end, start + 90), 2)
         if end <= start or any(start < other["end"] and end > other["start"] for other in bounded):
+            continue
+        if not duration_range[0] - 1e-9 <= end - start <= duration_range[1] + 1e-9:
             continue
         seconds = round(end - start, 1)
         bounded.append({**hook, "start": start, "end": end,
@@ -629,6 +631,7 @@ async def run_analysis_pipeline(url: str, job: dict, topic: str = "") -> dict[st
     cache_dir.mkdir(parents=True, exist_ok=True)
     cues: list[dict] = []
     top_blocks: list[dict] | None = None
+    duration = 0.0
 
     def log(msg: str):
         print(msg)
@@ -756,6 +759,8 @@ For EACH moment, return valid JSON array:
                     if e <= s + 5.0:
                         e = s + 25.0
                     dur = e - s
+                    if not 14 - 1e-9 <= dur <= 60 + 1e-9:
+                        continue
 
                     # Ensure words is always a list of uppercase string tokens
                     raw_words = h.get("words", [])
@@ -797,19 +802,19 @@ For EACH moment, return valid JSON array:
         except Exception as gemini_err:
             log(f"[gemini] Notice: AI model fallback engaged ({gemini_err})")
 
+        formatted_hooks = _bound_hooks(formatted_hooks, duration or max(cue["end"] for cue in cues),
+                                       duration_range=(14, 60))
+
         # Step 5: If Gemini didn't return valid hooks, use dynamic cue-derived hooks
         if not formatted_hooks:
             log("[algorithm] Deriving hooks dynamically from video speech density...")
-            formatted_hooks = build_dynamic_hooks_from_cues(cues, video_id, top_blocks)
+            formatted_hooks = _bound_hooks(build_dynamic_hooks_from_cues(cues, video_id, top_blocks),
+                                           duration or max(cue["end"] for cue in cues), duration_range=(14, 60))
             for idx, h in enumerate(formatted_hooks):
                 log(f"[algorithm] Hook #{idx + 1}: [{h['start_fmt']} - {h['end_fmt']}] '{h['title']}'")
 
         if not formatted_hooks:
-            raise RuntimeError("No usable speech or video hooks were found.")
-
-        formatted_hooks = _bound_hooks(formatted_hooks, duration or max(cue["end"] for cue in cues))
-        if not formatted_hooks:
-            raise RuntimeError("No usable speech clips fit inside this source.")
+            raise RuntimeError("No usable speech clips between 14 and 60 seconds fit inside this source.")
         for hook in formatted_hooks:
             hook["cues"] = _caption_cues(cues, hook["start"], hook["end"])
 
@@ -842,6 +847,9 @@ For EACH moment, return valid JSON array:
         if cues and not topic and top_blocks is None:
             top_blocks = calculate_hook_density(cues)
         fallback_hooks = build_dynamic_hooks_from_cues(cues, extract_youtube_id(url), top_blocks) if cues and not topic else []
+        if fallback_hooks:
+            fallback_hooks = _bound_hooks(fallback_hooks, duration or max(cue["end"] for cue in cues),
+                                         duration_range=(14, 60))
         return {
             "status": "partial" if fallback_hooks else "failed",
             "video_title": "Video Highlight",

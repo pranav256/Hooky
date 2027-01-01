@@ -42,6 +42,39 @@ def test_automatic_edit_plan_reaches_renderer_without_extra_inference(tmp_path, 
         assert not (output / "edit_plan.json").exists()
 
 
+@pytest.mark.parametrize("start,end,text", [
+    (10, 30, "A complete explanation of the entire concept. Final detail"),
+    (118.08, 156.936, "A complete explanation."),
+    (8.01, 68.01, "An exactly sixty-second explanation."),
+    (1.06, 16.06, "An exactly fifteen-second explanation.")])
+def test_semantic_boundaries_reach_renderer_unchanged(tmp_path, monkeypatch, start, end, text):
+    from pivocut.core import highlights
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    monkeypatch.setattr("pivocut.pipeline.get_duration", lambda path: 200.0)
+    monkeypatch.setattr(highlights, "get_duration", lambda path: 200.0)
+    responses = iter([[{"start": start, "end": end}], [0],
+                      [{"index": 0, "usable": True, "framing": "center"}]])
+    monkeypatch.setattr(highlights, "_ask_json", lambda *args, **kwargs: next(responses))
+    pipeline = Pipeline(PipelineOptions(out=tmp_path / "output", no_upload=True,
+                                        no_captions=True, min_len=15, max_len=60,
+                                        edit_style="basic"))
+    seen = []
+
+    def render(video, clips, output_dir, **kwargs):
+        seen.extend(clips)
+        path = output_dir / "clip.mp4"
+        path.write_bytes(b"rendered")
+        return [{"start": clips[0]["start"], "end": clips[0]["end"],
+                 "path": path, "subtitled": True, "cover": None}]
+
+    pipeline.state["cut_all_clips"] = render
+    job = pipeline.run(source, source_transcript=[{"start": start, "end": end, "text": text}])
+    assert job.complete
+    assert [(clip["start"], clip["end"]) for clip in seen] == [(start, end)]
+
+
 def test_fitted_automatic_edit_uses_source_dimensions_without_inference(tmp_path, monkeypatch):
     source = tmp_path / "source.mp4"
     source.write_bytes(b"source")
@@ -228,7 +261,7 @@ def test_run_refreshes_visual_selection_after_media_changes(
         if prompt.startswith("Select self-contained"):
             calls.append("selection")
             return json.dumps([{"start": 0, "end": 20, "reason": "complete idea"}])
-        if prompt.startswith("Rank the best"):
+        if prompt.startswith("Rank "):
             calls.append("ranking")
             return "[0]"
         calls.append("visual")
@@ -244,7 +277,7 @@ def test_run_refreshes_visual_selection_after_media_changes(
     pipeline = Pipeline(PipelineOptions(out=tmp_path / "output", dry_run=True,
                                         no_upload=True, clips=1, min_len=15, max_len=30))
     options = {"analysis_path": analysis, "source_transcript": [
-        {"start": 0, "end": 40, "text": "A complete idea."}]}
+        {"start": 0, "end": 20, "text": "A complete idea."}]}
 
     first = pipeline.run(master, **options).clips
     assert first[0]["framing"] == "center"

@@ -29,7 +29,9 @@ def test_content_auto_count_comes_from_moments_not_duration(monkeypatch, tmp_pat
     monkeypatch.setattr(highlights, "get_duration", lambda path: 300.0)
     monkeypatch.setattr(gemini, "make_image_part", lambda value: value)
     result = highlights.find_highlights(
-        tmp_path / "video.mp4", transcript=[{"start": 0, "end": 300, "text": "evidence"}])
+        tmp_path / "video.mp4", transcript=[
+            {"start": clip["start"], "end": clip["end"], "text": "A complete idea."}
+            for clip in candidates])
     assert len(result) == count
     assert "do not fill a quota" in prompts[1]
 
@@ -220,7 +222,7 @@ def test_visual_review_refreshes_changed_media_and_reuses_unchanged_evidence(
         if prompt.startswith("Select self-contained"):
             calls.append("selection")
             return '[{"start": 0, "end": 20, "reason": "complete idea"}]'
-        if prompt.startswith("Rank the best"):
+        if prompt.startswith("Rank "):
             calls.append("ranking")
             return "[0]"
         calls.append("visual")
@@ -233,7 +235,7 @@ def test_visual_review_refreshes_changed_media_and_reuses_unchanged_evidence(
     monkeypatch.setattr(gemini, "make_image_part", lambda value: value)
     monkeypatch.setattr(gemini, "generate", generate)
     options = {"n_clips": 1, "clip_min": 15, "clip_max": 30,
-               "transcript": [{"start": 0, "end": 40, "text": "A complete idea."}],
+               "transcript": [{"start": 0, "end": 20, "text": "A complete idea."}],
                "analysis_path": analysis, "cache_dir": tmp_path / "cache"}
 
     first = highlights.find_highlights(master, **options)
